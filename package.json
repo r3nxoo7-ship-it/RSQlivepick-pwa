@@ -12,6 +12,7 @@
   "dependencies": {
     "@ducanh2912/next-pwa": "^10.2.8",
     "@supabase/supabase-js": "^2.39.0",
+    "@vercel/speed-insights": "^2.1.1",
     "bcryptjs": "^2.4.3",
     "clsx": "^2.1.1",
     "date-fns": "^3.0.6",
