@@ -4,6 +4,7 @@ import "./globals.css";
 import { ScannerInitializer } from "@/components/ScannerInitializer";
 import { NotificationClickHandler } from "@/components/NotificationClickHandler";
 import ESPNSyncScheduler from "@/components/ESPNSyncScheduler";
+import { SpeedInsights } from '@vercel/speed-insights/next';
 
 // ============================================
 // FONTS
@@ -69,6 +70,7 @@ export default function RootLayout({
         <ScannerInitializer />
         <ESPNSyncScheduler />
         {children}
+        <SpeedInsights />
       </body>
     </html>
   );

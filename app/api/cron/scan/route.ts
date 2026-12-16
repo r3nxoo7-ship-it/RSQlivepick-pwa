@@ -1,7 +1,7 @@
 /**
  * GET/POST /api/cron/scan
  *
- * Vercel Cron Job — runs every minute (configured in vercel.json).
+ * Vercel Hobby Cron Job — runs daily (configured in vercel.json).
  * Scans live football matches against every user's active Telegram-enabled filters
  * and sends notifications when conditions are met.
  *
