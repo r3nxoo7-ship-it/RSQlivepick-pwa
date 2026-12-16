@@ -18,7 +18,6 @@ import { NextResponse } from 'next/server';
 import { getBzzoiroEnrichedMap } from '@/lib/bzzoiro';
 
 export const dynamic = 'force-dynamic';
-export const maxDuration = 10;
 
 export async function GET() {
   if (!process.env.BZZOIRO_API_TOKEN) {

@@ -21,7 +21,6 @@
 // Replaced with total_shots which SofaScore reliably provides.
 
 import type { FilterConditions } from '@/lib/supabase';
-import type { EvaluationType } from '@/lib/analytics';
 
 export interface FilterTemplate {
   id: string;
@@ -37,17 +36,8 @@ export interface FilterTemplate {
   experimental?: boolean;
   experimentalSince?: string;
   confidence?: 'Low' | 'Medium' | 'High';
-  backgroundImage?: string;
-  color?: 'cyan' | 'green' | 'amber' | 'purple' | 'blue' | 'red';
-  // Phase 2: How this template should be evaluated for success
-  evaluationType: EvaluationType;
-  // Phase 5: Data-driven league recommendations (populated from analytics)
-  recommendedLeagues?: string[];
-  avoidLeagues?: string[];
-  optimalMinuteWindow?: [number, number];
-  realSuccessRate?: number;
-  realAvgGoalsAdded?: number;
-  dataConfidence?: 'none' | 'low' | 'medium' | 'high';
+  backgroundImage?: string; // Unsplash URL or gradient
+  color?: 'cyan' | 'green' | 'amber' | 'purple' | 'blue' | 'red'; // Color theme for new filters
 }
 
 export const RAW_TEMPLATES: FilterTemplate[] = [
@@ -58,9 +48,6 @@ export const RAW_TEMPLATES: FilterTemplate[] = [
   {
     id: 'goals-zero-zero-pressure',
     name: '⚽ 0:0 But Pressure Mounting',
-    evaluationType: 'goals_over',
-    recommendedLeagues: ['Premier League', 'Bundesliga', 'Eredivisie', 'Serie A'],
-    avoidLeagues: ['Ligue 1', 'Süper Lig'],
     description: 'Still goalless but teams are creating chances — 5+ shots on target and 8+ total shots after 55 min. Next goal coming. Use for Over 0.5 or Next Goal market before the dam breaks.',
     category: 'goals',
     icon: '⚽',
@@ -90,9 +77,6 @@ export const RAW_TEMPLATES: FilterTemplate[] = [
   {
     id: 'goals-over-25-live',
     name: '⚽ Over 2.5 Goals — Live Signal',
-    evaluationType: 'goals_over',
-    recommendedLeagues: ['Bundesliga', 'Eredivisie', 'Premier League', 'Belgian Pro League'],
-    avoidLeagues: ['Ligue 1', 'Liga Portugal'],
     description: '1-2 goals already in with 5+ SOT and 10+ total shots. Strong indicators for a third goal. Best used for Over 2.5 after 55th minute.',
     category: 'goals',
     icon: '🎯',
@@ -122,9 +106,6 @@ export const RAW_TEMPLATES: FilterTemplate[] = [
   {
     id: 'goals-btts-one-side-scoring',
     name: '⚽ BTTS Setup — One Side Already Scored',
-    recommendedLeagues: ['Bundesliga', 'Eredivisie', 'Premier League', 'Serie A'],
-    avoidLeagues: ['Ligue 1', 'Süper Lig'],
-    evaluationType: 'goals_over',
     description: 'One team has scored but the other is creating clear chances (3+ SOT). Classic BTTS setup — the trailing team is likely to break through.',
     category: 'goals',
     icon: '⚽',
@@ -151,7 +132,6 @@ export const RAW_TEMPLATES: FilterTemplate[] = [
   {
     id: 'goals-away-comeback-signal',
     name: '✈️ Away Comeback Signal',
-    evaluationType: 'goals_over',
     description: 'Away team trailing 0-1 but creating more chances (3+ away SOT, 5+ away total shots). Counter-attacks or quality play creates comeback. Value on BTTS or away goal.',
     category: 'goals',
     icon: '✈️',
@@ -181,9 +161,6 @@ export const RAW_TEMPLATES: FilterTemplate[] = [
   {
     id: 'goals-over-35-late-push',
     name: '⚽ Over 3.5 Goals — Late Push',
-    evaluationType: 'goals_over',
-    recommendedLeagues: ['Bundesliga', 'Eredivisie', 'Premier League'],
-    avoidLeagues: ['Liga Portugal', 'Ligue 1'],
     description: 'Already 2+ goals scored and both teams still creating chances (6+ SOT, 8+ total shots). High probability of a 4th goal before full time.',
     category: 'goals',
     icon: '🎯',
@@ -212,7 +189,6 @@ export const RAW_TEMPLATES: FilterTemplate[] = [
   {
     id: 'goals-late-goal-incoming',
     name: '⏰ Late Goal Incoming (72+ min)',
-    evaluationType: 'goals_over',
     description: 'Low-scoring match (0-1 goals) but sustained pressure with 4+ SOT and 6+ total shots after 72nd minute. Statistically, late goals happen in ~35% of matches.',
     category: 'goals',
     icon: '⌛',
@@ -242,9 +218,6 @@ export const RAW_TEMPLATES: FilterTemplate[] = [
   {
     id: 'goals-both-pressing-btts',
     name: '🔥 Both Teams Pressing — BTTS',
-    evaluationType: 'goals_over',
-    recommendedLeagues: ['Bundesliga', 'Eredivisie', 'Premier League'],
-    avoidLeagues: ['Ligue 1'],
     description: 'Both teams creating chances (2+ SOT each) with balanced possession. Open, attacking play — perfect for BTTS or Over goals before both have scored.',
     category: 'goals',
     icon: '🔥',
@@ -277,7 +250,6 @@ export const RAW_TEMPLATES: FilterTemplate[] = [
   {
     id: 'corners-late-rush',
     name: '🚀 Corner Rush — Late Game',
-    evaluationType: 'corners_only',
     description: '7+ corners already with SOT pressure (4+) and 6+ total shots after 68th minute. Teams pushing hard — corner line likely exceeded.',
     category: 'corners',
     icon: '🚀',
@@ -307,7 +279,6 @@ export const RAW_TEMPLATES: FilterTemplate[] = [
   {
     id: 'corners-early-machine',
     name: '🎪 Early Corner Machine',
-    evaluationType: 'corners_only',
     description: '4+ corners before 50th minute with high attacking pressure (5+ total shots). At this pace, match will exceed 10+ total corners. Great for Asian corners or Over 9.5.',
     category: 'corners',
     icon: '🎪',
@@ -336,7 +307,6 @@ export const RAW_TEMPLATES: FilterTemplate[] = [
   {
     id: 'corners-pressure-combo',
     name: '⚡ Corner + Shot Pressure',
-    evaluationType: 'corners_only',
     description: '5+ corners combined with 3+ SOT and 5+ total shots after 60th minute. Active match with set-piece and open-play danger. Good for next corner or over corner markets.',
     category: 'corners',
     icon: '⚡',
@@ -369,7 +339,6 @@ export const RAW_TEMPLATES: FilterTemplate[] = [
   {
     id: 'cards-storm-second-half',
     name: '🟨 Card Storm — Second Half',
-    evaluationType: 'goals_over',
     description: '3+ yellow cards with 6+ fouls and 2+ SOT after 55th minute. High-tension match — second halves see 60% of all cards. Great for Over cards market.',
     category: 'cards',
     icon: '🟨',
@@ -397,7 +366,6 @@ export const RAW_TEMPLATES: FilterTemplate[] = [
   {
     id: 'cards-red-chaos',
     name: '🟥 Red Card + Attacking Pressure',
-    evaluationType: 'goals_over',
     description: 'Red card issued and the team with numerical advantage is pressing (3+ corners, 2+ SOT). Set-piece surge likely — good for corners and goals.',
     category: 'cards',
     icon: '🟥',
@@ -429,10 +397,7 @@ export const RAW_TEMPLATES: FilterTemplate[] = [
 
   {
     id: 'adv-favorite-losing-home',
-    recommendedLeagues: ['Premier League', 'La Liga', 'Serie A', 'Bundesliga'],
-    avoidLeagues: ['MLS', 'Süper Lig'],
     name: '🏠 Favorite Losing at Home — BTTS',
-    evaluationType: 'goals_over',
     description: 'Home team trailing but dominating stats (3+ SOT, 48%+ possession). Home advantage + pressure = comeback likely. Use for BTTS or home goal before they score.',
     category: 'advanced',
     icon: '🎯',
@@ -462,10 +427,7 @@ export const RAW_TEMPLATES: FilterTemplate[] = [
 
   {
     id: 'adv-home-dominance',
-    recommendedLeagues: ['Premier League', 'La Liga', 'Bundesliga'],
-    avoidLeagues: ['MLS'],
     name: '⚡ Home Team Domination',
-    evaluationType: 'goals_over',
     description: 'Home team controlling the match with 55%+ possession, 4+ total shots, and 3+ SOT. Strong home win or Over goals signal.',
     category: 'advanced',
     icon: '🔥',
@@ -495,8 +457,7 @@ export const RAW_TEMPLATES: FilterTemplate[] = [
   {
     id: 'adv-counter-attack-away',
     name: '⚔️ Counter Attack Setup — Away',
-    evaluationType: 'goals_over',
-    description: 'Away team with low possession (<44%) but effective — 3+ SOT from counter-attacks. Close score. Classic underdog win or BTTS setup. Optimized window 55-78 for best value.',
+    description: 'Away team with low possession (<44%) but effective — 3+ SOT from counter-attacks. Close score. Classic underdog win or BTTS setup.',
     category: 'advanced',
     icon: '⚔️',
     popularity: 4,
@@ -517,7 +478,7 @@ export const RAW_TEMPLATES: FilterTemplate[] = [
         difference: { max: 1 },
       },
       match_time: {
-        between: [55, 78],
+        between: [40, 78],
       },
     } as any,
   },
@@ -525,7 +486,6 @@ export const RAW_TEMPLATES: FilterTemplate[] = [
   {
     id: 'adv-late-low-score-pressure',
     name: '🎭 Late Low-Score Pressure',
-    evaluationType: 'goals_over',
     description: 'Match after 72nd min with 0-1 goals but 5+ SOT and 8+ total shots. Both teams desperate for a result — high tension creates late goals.',
     category: 'advanced',
     icon: '🎭',
@@ -555,7 +515,6 @@ export const RAW_TEMPLATES: FilterTemplate[] = [
   {
     id: 'adv-final-push',
     name: '⏰ Final Push — 72+ min',
-    evaluationType: 'goals_over',
     description: 'Match after 72nd min with 6+ corners, 5+ SOT, and 2+ cards. Chaotic finish — last window to bet before bookmakers lock markets.',
     category: 'advanced',
     icon: '⌛',
@@ -585,7 +544,6 @@ export const RAW_TEMPLATES: FilterTemplate[] = [
   {
     id: 'adv-high-intensity-60',
     name: '⚡ High Intensity at 60 min',
-    evaluationType: 'goals_over',
     description: '5+ corners, 3+ SOT, and 2+ cards by 60th minute. High-tempo match — action will continue and intensify in final 30 minutes.',
     category: 'advanced',
     icon: '⚡',
@@ -605,8 +563,7 @@ export const RAW_TEMPLATES: FilterTemplate[] = [
   {
     id: 'adv-early-dominance-value',
     name: '📈 Early Dominance + Value Odds',
-    evaluationType: 'goals_over',
-    description: 'Team controlling with 4+ SOT and 55%+ possession between 35-55 min with odds < 3.0. Early dominance that converts to goals. Tightened window for max value.',
+    description: 'Team controlling with 3+ SOT and 55%+ possession in first 40 min with odds < 3.0. Early control = high chance of winning or scoring next.',
     category: 'popular',
     icon: '📈',
     popularity: 5,
@@ -615,17 +572,16 @@ export const RAW_TEMPLATES: FilterTemplate[] = [
     notificationEnabled: true,
     tags: ['value', 'early', 'popular'],
     conditions: {
-      shots_on_target: { min: 4 },
+      shots_on_target: { min: 3 },
       possession: { min: 55 },
       odds: { max: 3.0 },
-      match_time: { min: 35, max: 55 },
+      match_time: { min: 10, max: 40 },
     },
   },
 
   {
     id: 'adv-late-comeback-close',
     name: '🔄 Late Comeback Potential',
-    evaluationType: 'goals_over',
     description: 'Close match (1-goal difference) after 70th min with 5+ SOT and balanced possession. Statistics favor a late equalizer. Good for BTTS or draw.',
     category: 'advanced',
     icon: '💪',
@@ -654,7 +610,6 @@ export const RAW_TEMPLATES: FilterTemplate[] = [
   {
     id: 'adv-subs-tactical-push',
     name: '🔄 Tactical Subs + Pressure',
-    evaluationType: 'goals_over',
     description: '2+ substitutions made after 60th min and 4+ SOT. Teams making tactical changes to push for goals. Fresh legs = higher intensity in final phase.',
     category: 'advanced',
     icon: '🔄',
@@ -675,7 +630,6 @@ export const RAW_TEMPLATES: FilterTemplate[] = [
   {
     id: 'adv-fouls-tension',
     name: '🔥 High Fouls + Cards = Tension',
-    evaluationType: 'goals_over',
     description: 'Match with 8+ fouls and 3+ yellow cards — tactical fouling and tension. Good for Over cards market and set-piece goals.',
     category: 'advanced',
     icon: '🔥',
@@ -696,8 +650,7 @@ export const RAW_TEMPLATES: FilterTemplate[] = [
   {
     id: 'adv-low-possession-high-shots',
     name: '🎯 Low Possession, High Shots',
-    evaluationType: 'goals_over',
-    description: 'Team with <45% possession creating 4+ SOT and 7+ total shots. Counter-attack efficiency — possession misleading, this team is dangerous. Window 50-78 for best value.',
+    description: 'Team with <45% possession creating 3+ SOT and 6+ total shots. Counter-attack efficiency — possession misleading, this team is dangerous.',
     category: 'advanced',
     icon: '🎯',
     popularity: 4,
@@ -707,17 +660,16 @@ export const RAW_TEMPLATES: FilterTemplate[] = [
     tags: ['possession', 'shots', 'counter-attack'],
     conditions: {
       possession: { max: 45 },
-      total_shots: { min: 7 },
-      shots_on_target: { min: 4 },
-      match_time: { min: 50, max: 78 },
+      total_shots: { min: 6 },
+      shots_on_target: { min: 3 },
+      match_time: { min: 30, max: 75 },
     },
   },
 
   {
     id: 'adv-attackers-dominate',
     name: '🏆 Attacking Dominance',
-    evaluationType: 'goals_over',
-    description: '60%+ possession with 10+ total shots and 4+ SOT. One team is siege-creating chances — use for goal markets or team goal lines. Tightened to 55+ min for best conversion.',
+    description: '60%+ possession with 8+ total shots and 3+ SOT. One team is siege-creating chances — use for goal markets or team goal lines.',
     category: 'advanced',
     icon: '🏆',
     popularity: 5,
@@ -727,16 +679,15 @@ export const RAW_TEMPLATES: FilterTemplate[] = [
     tags: ['possession', 'attacks', 'high-confidence'],
     conditions: {
       possession: { min: 60 },
-      total_shots: { min: 10 },
-      shots_on_target: { min: 4 },
-      match_time: { min: 55, max: 82 },
+      total_shots: { min: 8 },
+      shots_on_target: { min: 3 },
+      match_time: { min: 30, max: 82 },
     },
   },
 
   {
     id: 'adv-shots-in-box-pressure',
     name: '📦 Shots in Box — Goal Imminent',
-    evaluationType: 'goals_over',
     description: 'Team creating 4+ shots inside the box (SofaScore stat). Inside-the-box shots convert at ~30% vs ~5% outside. Goal is coming.',
     category: 'advanced',
     icon: '📦',
@@ -762,10 +713,7 @@ export const RAW_TEMPLATES: FilterTemplate[] = [
 
   {
     id: 'ml-over25-high-confidence',
-    recommendedLeagues: ['Bundesliga', 'Eredivisie', 'Premier League'],
-    avoidLeagues: ['Ligue 1', 'Liga Portugal'],
     name: '🤖 ML Over 2.5 Goals — AI High Confidence',
-    evaluationType: 'goals_over',
     description: 'CatBoost model says >73% chance of 3+ goals AND recommends it. At least 1 goal scored and 5+ SOT. High-precision Over 2.5 signal.',
     category: 'ml_powered',
     icon: '🧠',
@@ -794,10 +742,7 @@ export const RAW_TEMPLATES: FilterTemplate[] = [
 
   {
     id: 'ml-btts-recommended',
-    recommendedLeagues: ['Bundesliga', 'Eredivisie', 'Premier League', 'Belgian Pro League'],
-    avoidLeagues: ['Ligue 1'],
     name: '🤖 ML BTTS — Model Recommends',
-    evaluationType: 'goals_over',
     description: 'AI gives >68% BTTS probability and recommends it. Both teams showing attacking intent (home 3+ SOT, away 2+). Fewer false triggers than stats-only BTTS.',
     category: 'ml_powered',
     icon: '⚽',
@@ -825,7 +770,6 @@ export const RAW_TEMPLATES: FilterTemplate[] = [
   {
     id: 'ml-home-win-dominant',
     name: '🤖 ML Home Win — Stats + AI Aligned',
-    evaluationType: 'goals_over',
     description: 'CatBoost gives >70% home win probability. Home team dominates with 55%+ possession. Double confirmation: model + live stats.',
     category: 'ml_powered',
     icon: '🏠',
@@ -853,7 +797,6 @@ export const RAW_TEMPLATES: FilterTemplate[] = [
   {
     id: 'ml-away-upset-value',
     name: '🤖 ML Away Win — Value Upset',
-    evaluationType: 'goals_over',
     description: 'AI predicts away win (>65%) with confidence and odds > 2.0. Away team creating real chances (3+ SOT). Strict filter for quality upsets.',
     category: 'ml_powered',
     icon: '✈️',
@@ -882,7 +825,6 @@ export const RAW_TEMPLATES: FilterTemplate[] = [
   {
     id: 'ml-over35-late-bonanza',
     name: '🤖 ML Over 3.5 — Late Goals Bonanza',
-    evaluationType: 'goals_over',
     description: 'Model gives >65% for Over 3.5 in a match with 2+ goals and 6+ SOT. The goals keep coming.',
     category: 'ml_powered',
     icon: '🎯',
@@ -911,7 +853,6 @@ export const RAW_TEMPLATES: FilterTemplate[] = [
   {
     id: 'ml-draw-hold',
     name: '🤖 ML Draw — Holding Steady',
-    evaluationType: 'draw_hold',
     description: 'AI gives >63% draw probability. Match level (0-0 or 1-1) with low shot volume — quiet match = draw likely to hold.',
     category: 'ml_powered',
     icon: '🤝',
@@ -942,7 +883,6 @@ export const RAW_TEMPLATES: FilterTemplate[] = [
   {
     id: 'ml-value-odds-over25',
     name: '🤖 ML Over 2.5 + Bookmaker Value',
-    evaluationType: 'goals_over',
     description: 'Model gives >68% Over 2.5 AND bookmaker odds > 1.8 for Over 2.5. Both AI confidence and market value confirm the bet.',
     category: 'ml_powered',
     icon: '💰',
@@ -969,7 +909,6 @@ export const RAW_TEMPLATES: FilterTemplate[] = [
   {
     id: 'ml-btts-xg-hybrid',
     name: '🤖 BTTS — ML + xG Double Signal',
-    evaluationType: 'goals_over',
     description: 'AI predicts BTTS >70% AND both teams have xG > 0.5 each. Double confirmation from ML model + expected goals. Highest-confidence BTTS signal.',
     category: 'ml_powered',
     icon: '🔮',
@@ -1004,7 +943,6 @@ export const RAW_TEMPLATES: FilterTemplate[] = [
   {
     id: 'xg-btts-predictive',
     name: '🎯 BTTS Incoming — xG Predictive',
-    evaluationType: 'goals_over',
     description: 'Both teams creating high-quality chances (xG >0.6 each) but max 1 goal scored. Perfect timing for BTTS bet BEFORE both teams score.',
     category: 'goals',
     icon: '⚽',
@@ -1035,7 +973,6 @@ export const RAW_TEMPLATES: FilterTemplate[] = [
   {
     id: 'xg-over25-imminent',
     name: '⚡ Over 2.5 Imminent — xG > 2.5',
-    evaluationType: 'goals_over',
     description: 'Combined xG > 2.5 but only 0-2 goals scored. The stats say 3+ goals are coming. Triggers BEFORE the 3rd goal for max value.',
     category: 'goals',
     icon: '🎯',
@@ -1064,7 +1001,6 @@ export const RAW_TEMPLATES: FilterTemplate[] = [
   {
     id: 'xg-mismatch-value',
     name: '💎 xG Mismatch — Underdog Value',
-    evaluationType: 'goals_over',
     description: 'Away team losing but has better xG (1.0+) and 3+ SOT. Score doesn\'t reflect reality — value bet on draw or comeback before odds adjust.',
     category: 'advanced',
     icon: '💎',
@@ -1094,7 +1030,6 @@ export const RAW_TEMPLATES: FilterTemplate[] = [
   {
     id: 'xg-high-match',
     name: '📊 High xG Match (2.0+ Total)',
-    evaluationType: 'goals_over',
     description: 'Combined expected goals ≥ 2.0. Strong statistical signal for goals market — the match is producing quality chances.',
     category: 'advanced',
     icon: '📊',
@@ -1115,7 +1050,6 @@ export const RAW_TEMPLATES: FilterTemplate[] = [
   {
     id: 'xg-defensive-battle',
     name: '🛡️ Defensive Battle — Low xG + Clearances',
-    evaluationType: 'defensive',
     description: 'Total xG ≤ 0.8 with 10+ clearances. Tight, tactical match. Good for Under goals or correct score 0-0 / 1-0.',
     category: 'advanced',
     icon: '🛡️',
@@ -1140,7 +1074,6 @@ export const RAW_TEMPLATES: FilterTemplate[] = [
   {
     id: 'under-25-goals-fortress',
     name: '🛡️ Under 2.5 Goals — Low Activity',
-    evaluationType: 'goals_under',
     description: 'Score 0-0 or 0-1 with few chances created (max 4 SOT, max 8 total shots, max 4 corners). Tight defensive match — Under 2.5 goals looking safe.',
     category: 'advanced',
     icon: '🛡️',
@@ -1172,7 +1105,6 @@ export const RAW_TEMPLATES: FilterTemplate[] = [
   {
     id: 'under-corners-quiet-match',
     name: '🔇 Under Corners — Quiet Match',
-    evaluationType: 'corners_only',
     description: 'Max 3 corners with few total shots (max 6) after 55th minute. Match tempo too low for corners to pile up.',
     category: 'corners',
     icon: '🔇',
@@ -1196,165 +1128,32 @@ export const RAW_TEMPLATES: FilterTemplate[] = [
   },
 
   // ============================================
-  // FIRST-HALF + DOMINANCE TEMPLATES (6) — Optimized for 1H Goals Value
+  // FIRST-HALF + DOMINANCE TEMPLATES (2) — InPlayGuru/PTP
   // ============================================
-  // Research-backed: Best 1H indicators are early SOT volume + xG + corners.
-  // Bundesliga has ~55% FH O0.5, Eredivisie ~58%, EPL ~52%.
-  // Key: 3+ SOT before 30' is the strongest live signal for FH goals.
-  // For evaluation: triggers at min 25-42 need 2+ goals to FT = challenging
-  // but 1H goal markets close at ~43', so the bet is placed before half-time.
 
   {
     id: 'first-half-pressure-signal',
-    recommendedLeagues: ['Bundesliga', 'Eredivisie', 'Premier League', 'Belgian Pro League'],
-    avoidLeagues: ['Ligue 1', 'Liga Portugal', 'Süper Lig'],
-    name: '🔥 First-Half Pressure — Over 0.5 FH',
-    evaluationType: 'goals_over',
-    description: 'Still 0-0 but heavy first-half pressure: 4+ SOT, 5+ total shots, 3+ corners before 38th minute. Over 0.5 FH market — statistically ~70% hit rate with these indicators. Best in Bundesliga, EPL, Eredivisie.',
+    name: '🔥 First-Half Pressure — Goal Coming',
+    description: 'Still 0-0 but heavy first-half pressure: 3+ SOT, 4+ total shots, 3+ corners before 42nd minute. High chance of first-half goal. Over 0.5 FH market.',
     category: 'goals',
     icon: '🔥',
     popularity: 5,
     successRate: 74,
     confidence: 'High',
     notificationEnabled: true,
-    tags: ['first-half', 'pressure', 'early', 'over-goals', '1H'],
+    tags: ['first-half', 'pressure', 'early', 'over-goals'],
     color: 'amber',
     conditions: {
       score: {
         total_goals: { max: 0 },
       },
       shots_on_target: {
-        total: { min: 4 },
-      },
-      total_shots: {
-        total: { min: 5 },
-      },
-      corners: {
         total: { min: 3 },
       },
-      match_time: {
-        between: [25, 38],
-      },
-    } as any,
-  },
-
-  {
-    id: 'first-half-xg-over05',
-    recommendedLeagues: ['Bundesliga', 'Eredivisie', 'Premier League', 'Serie A'],
-    avoidLeagues: ['Ligue 1', 'Liga Portugal'],
-    name: '📊 1H Over 0.5 — xG Confirms Pressure',
-    evaluationType: 'goals_over',
-    description: 'Score 0-0 but combined xG ≥ 1.0 with 3+ SOT before 35th minute. xG model confirms quality chances being created — first-half goal is statistically overdue. Best odds: Over 0.5 FH Goals.',
-    category: 'goals',
-    icon: '📊',
-    popularity: 5,
-    successRate: 78,
-    confidence: 'High',
-    notificationEnabled: true,
-    tags: ['first-half', 'xG', 'over-goals', '1H', 'sofascore'],
-    color: 'green',
-    conditions: {
-      score: {
-        total_goals: { max: 0 },
-      },
-      xg: {
-        total: { min: 1.0 },
-      },
-      shots_on_target: {
-        total: { min: 3 },
-      },
-      match_time: {
-        between: [22, 38],
-      },
-    } as any,
-  },
-
-  {
-    id: 'first-half-over15-attacking',
-    recommendedLeagues: ['Bundesliga', 'Eredivisie'],
-    avoidLeagues: ['Ligue 1', 'Liga Portugal', 'Süper Lig'],
-    name: '⚡ 1H Over 1.5 — Both Attacking Early',
-    evaluationType: 'goals_over',
-    description: '1 goal scored and both teams creating chances (home 2+ SOT, away 1+ SOT) with 4+ total shots before 40th minute. High-tempo match — second FH goal very likely. Over 1.5 FH at value odds.',
-    category: 'goals',
-    icon: '⚡',
-    popularity: 4,
-    successRate: 68,
-    confidence: 'High',
-    notificationEnabled: true,
-    tags: ['first-half', 'over-goals', '1H', 'attacking', 'high-tempo'],
-    color: 'cyan',
-    conditions: {
-      score: {
-        total_goals: { min: 1, max: 1 },
-      },
-      shots_on_target: {
-        home: { min: 2 },
-        away: { min: 1 },
-        total: { min: 4 },
-      },
       total_shots: {
-        total: { min: 6 },
-      },
-      match_time: {
-        between: [20, 40],
-      },
-    } as any,
-  },
-
-  {
-    id: 'first-half-btts-signal',
-    recommendedLeagues: ['Bundesliga', 'Eredivisie', 'Belgian Pro League'],
-    avoidLeagues: ['Ligue 1', 'La Liga'],
-    name: '🔥 1H BTTS — Both Creating Before HT',
-    evaluationType: 'goals_over',
-    description: 'One team scored, other has 2+ SOT and xG ≥ 0.5. Classic 1H BTTS setup — trailing team is creating real chances. Bet BTTS Yes 1H or Over 1.5 FH before the equalizer.',
-    category: 'goals',
-    icon: '🔥',
-    popularity: 4,
-    successRate: 70,
-    confidence: 'High',
-    notificationEnabled: true,
-    tags: ['first-half', 'BTTS', '1H', 'live', 'equalizer'],
-    color: 'red',
-    conditions: {
-      score: {
-        total_goals: { min: 1, max: 2 },
-        difference: { min: 1 },
-      },
-      shots_on_target: {
         total: { min: 4 },
-      },
-      xg: {
-        total: { min: 1.0 },
-      },
-      match_time: {
-        between: [20, 42],
-      },
-    } as any,
-  },
-
-  {
-    id: 'first-half-corners-surge',
-    name: '🚀 1H Corner Surge — Set-Piece Goal Coming',
-    evaluationType: 'goals_over',
-    description: '5+ corners in first half with 3+ SOT and 0-0. Teams hammering set-pieces — statistically 18% of goals come from corners. Great odds for Over 0.5 FH or Next Goal markets.',
-    category: 'goals',
-    icon: '🚀',
-    popularity: 4,
-    successRate: 72,
-    confidence: 'High',
-    notificationEnabled: true,
-    tags: ['first-half', 'corners', 'set-pieces', '1H', 'pressure'],
-    color: 'purple',
-    conditions: {
-      score: {
-        total_goals: { max: 0 },
       },
       corners: {
-        total: { min: 5 },
-      },
-      shots_on_target: {
         total: { min: 3 },
       },
       match_time: {
@@ -1366,7 +1165,6 @@ export const RAW_TEMPLATES: FilterTemplate[] = [
   {
     id: 'dominance-imbalance-away',
     name: '💎 Dominance Imbalance — Away Control',
-    evaluationType: 'goals_over',
     description: 'Away team controls the match (55%+ poss, 4+ SOT, 5+ total shots) but score is level. Stats domination not reflected in score — away goal or win coming.',
     category: 'advanced',
     icon: '💎',

@@ -1,9 +1,8 @@
 {
-  "regions": ["iad1"],
   "crons": [
     {
       "path": "/api/cron/scan",
-      "schedule": "*/1 * * * *"
+      "schedule": "0 1 * * *"
     }
   ]
 }

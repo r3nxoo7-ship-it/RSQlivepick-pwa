@@ -106,13 +106,6 @@ export default function AnalyticsPage() {
         body: JSON.stringify({ user_id: user.id }),
       }).catch(() => {}); // Fire and forget
 
-      // Repair any wrong final scores (e.g. false 0-0 from stale API data)
-      fetch('/api/triggered-matches/finalize', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ user_id: user.id, repair: true }),
-      }).catch(() => {}); // Fire and forget
-
       // Clean up duplicate triggered_matches entries (from pre-fix multi-tab bug)
       fetch('/api/triggered-matches/cleanup', {
         method: 'POST',
@@ -146,24 +139,18 @@ export default function AnalyticsPage() {
       .finally(() => setTriggeredLoading(false));
   }, [activeTab, userId, triggeredRange]);
 
-  // Fetch missing or suspicious final scores for old matches (>2h)
-  // A score is suspicious if: null, or final total goals < trigger total goals (impossible)
+  // Fetch missing final scores for old matches (>2h) where final_score_* is null
   useEffect(() => {
     if (triggeredMatches.length === 0) return;
     const twoHoursAgo = Date.now() - 2 * 60 * 60 * 1000;
     const matchesNeedingScores = new Set<string>();
     
     for (const m of triggeredMatches) {
-      if (new Date(m.triggered_at).getTime() >= twoHoursAgo) continue;
-      if (fetchedFinalScores.has(m.match_id)) continue;
-
-      const isMissing = m.final_score_home == null;
-      // Sanity: final goals can never be less than trigger-time goals
-      const triggerTotal = (m.score_home ?? 0) + (m.score_away ?? 0);
-      const finalTotal = (m.final_score_home ?? 0) + (m.final_score_away ?? 0);
-      const isSuspicious = !isMissing && finalTotal < triggerTotal;
-
-      if (isMissing || isSuspicious) {
+      if (
+        m.final_score_home == null &&
+        new Date(m.triggered_at).getTime() < twoHoursAgo &&
+        !fetchedFinalScores.has(m.match_id)
+      ) {
         matchesNeedingScores.add(m.match_id);
       }
     }
@@ -202,9 +189,9 @@ export default function AnalyticsPage() {
         map.set(key, m);
       }
     }
-    // Apply fetched final scores from match-result API (always prefer fresh data)
+    // Apply fetched final scores from match-result API
     for (const [key, m] of map.entries()) {
-      if (fetchedFinalScores.has(m.match_id)) {
+      if (m.final_score_home == null && fetchedFinalScores.has(m.match_id)) {
         const fetched = fetchedFinalScores.get(m.match_id)!;
         m.final_score_home = fetched.home;
         m.final_score_away = fetched.away;
@@ -233,9 +220,9 @@ export default function AnalyticsPage() {
       if (m.final_score_home != null) g.finalScoreHome = m.final_score_home;
       if (m.final_score_away != null) g.finalScoreAway = m.final_score_away;
     }
-    // Apply fetched final scores from match-result API (always prefer fresh data)
+    // Apply fetched final scores from match-result API
     for (const g of map.values()) {
-      if (fetchedFinalScores.has(g.matchId)) {
+      if (g.finalScoreHome == null && fetchedFinalScores.has(g.matchId)) {
         const fetched = fetchedFinalScores.get(g.matchId)!;
         g.finalScoreHome = fetched.home;
         g.finalScoreAway = fetched.away;
@@ -326,10 +313,10 @@ export default function AnalyticsPage() {
       }
       if (new Date(m.triggered_at) > new Date(g.latestAt)) g.latestAt = m.triggered_at;
     }
-    // Apply fetched final scores from match-result API (always prefer fresh data)
+    // Apply fetched final scores from match-result API to each match object
     for (const g of map.values()) {
       for (const m of g.matches) {
-        if (fetchedFinalScores.has(m.match_id)) {
+        if (m.final_score_home == null && fetchedFinalScores.has(m.match_id)) {
           const fetched = fetchedFinalScores.get(m.match_id)!;
           m.final_score_home = fetched.home;
           m.final_score_away = fetched.away;
@@ -369,9 +356,9 @@ export default function AnalyticsPage() {
         );
       }
 
-      // ✨ Apply fetched final scores from state to export data (always prefer fresh data)
+      // ✨ Apply fetched final scores from state to export data
       triggeredMatches = triggeredMatches.map((m: any) => {
-        if (fetchedFinalScores.has(m.match_id)) {
+        if (m.final_score_home == null && fetchedFinalScores.has(m.match_id)) {
           const fetched = fetchedFinalScores.get(m.match_id)!;
           return { ...m, final_score_home: fetched.home, final_score_away: fetched.away };
         }
@@ -706,23 +693,13 @@ export default function AnalyticsPage() {
                           <div className="flex items-center gap-3">
                             <div className="flex flex-col items-center shrink-0">
                               <div className="flex items-center gap-1">
-                                {g.finalScoreHome != null ? (
-                                  <>
-                                    <span className="text-base font-bold text-accent-cyan">{g.finalScoreHome}</span>
-                                    <span className="text-xs text-text-muted">-</span>
-                                    <span className="text-base font-bold text-accent-blue">{g.finalScoreAway}</span>
-                                  </>
-                                ) : (
-                                  <>
-                                    <span className="text-base font-bold text-accent-amber">{g.scoreHome ?? 0}</span>
-                                    <span className="text-xs text-text-muted">-</span>
-                                    <span className="text-base font-bold text-accent-amber">{g.scoreAway ?? 0}</span>
-                                  </>
-                                )}
+                                <span className="text-base font-bold text-accent-cyan">{g.finalScoreHome ?? g.scoreHome ?? 0}</span>
+                                <span className="text-xs text-text-muted">-</span>
+                                <span className="text-base font-bold text-accent-blue">{g.finalScoreAway ?? g.scoreAway ?? 0}</span>
                               </div>
                               {g.finalScoreHome != null
                                 ? <span className="text-[9px] text-accent-green font-bold">FT</span>
-                                : <span className="text-[9px] text-accent-amber font-bold">⏱ pending</span>
+                                : <span className="text-[9px] text-accent-amber font-bold">{g.scoreHome ?? 0}-{g.scoreAway ?? 0} ⏱</span>
                               }
                             </div>
                             <div className="flex-1 min-w-0">
@@ -889,19 +866,9 @@ export default function AnalyticsPage() {
                                 <div className="flex items-center gap-2 min-w-0">
                                   <div className="flex flex-col items-center shrink-0">
                                     <div className="flex items-center gap-1">
-                                      {m.final_score_home != null ? (
-                                        <>
-                                          <span className="text-xs font-bold text-accent-cyan">{m.final_score_home}</span>
-                                          <span className="text-[10px] text-text-muted">-</span>
-                                          <span className="text-xs font-bold text-accent-blue">{m.final_score_away}</span>
-                                        </>
-                                      ) : (
-                                        <>
-                                          <span className="text-xs font-bold text-accent-amber">{m.score_home ?? 0}</span>
-                                          <span className="text-[10px] text-text-muted">-</span>
-                                          <span className="text-xs font-bold text-accent-amber">{m.score_away ?? 0}</span>
-                                        </>
-                                      )}
+                                      <span className="text-xs font-bold text-accent-cyan">{m.final_score_home ?? m.score_home ?? 0}</span>
+                                      <span className="text-[10px] text-text-muted">-</span>
+                                      <span className="text-xs font-bold text-accent-blue">{m.final_score_away ?? m.score_away ?? 0}</span>
                                     </div>
                                     {m.final_score_home != null
                                       ? <span className="text-[8px] text-accent-green font-bold leading-none">FT</span>

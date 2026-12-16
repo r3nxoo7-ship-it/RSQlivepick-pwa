@@ -15,9 +15,6 @@ import { getLiveMatches, getMatchStatistics } from '@/lib/api-football';
 import { matchesFilter } from '@/lib/filter-engine';
 import * as espnSync from '@/lib/espn-sync';
 import type { Filter } from '@/lib/supabase';
-import { normalizeCompetitionName, isUEFACompetition } from '@/lib/competition-aliases';
-
-export const maxDuration = 30;
 
 // ─── Supabase service-role client (bypasses RLS) ─────────────────────────────
 const supabase = createClient(
@@ -48,19 +45,18 @@ async function sendTelegram(chatId: string | number, text: string): Promise<bool
   }
 }
 
-/** Batch-load all recent notifications for the given user+match combos (last 4h) */
-async function loadRecentNotifications(userIds: string[]): Promise<Set<string>> {
+/** Check if we already notified this user about this match×filter combo in the last 4 hours */
+async function alreadyNotified(userId: string, matchId: string, filterId: string): Promise<boolean> {
   const since = new Date(Date.now() - 4 * 60 * 60 * 1000).toISOString();
   const { data } = await supabase
     .from('triggered_matches')
-    .select('user_id, match_id, filter_id')
-    .in('user_id', userIds)
-    .gte('created_at', since);
-  const set = new Set<string>();
-  for (const row of data ?? []) {
-    set.add(`${row.user_id}::${row.match_id}::${row.filter_id}`);
-  }
-  return set;
+    .select('id')
+    .eq('user_id', userId)
+    .eq('match_id', matchId)
+    .eq('filter_id', filterId)
+    .gte('created_at', since)
+    .limit(1);
+  return (data?.length ?? 0) > 0;
 }
 
 async function logTriggered(params: {
@@ -114,19 +110,6 @@ function buildMessage(match: any, filter: Filter, matchedConditions: string[]): 
   return lines.join('\n');
 }
 
-function normalizeMatchLeague(match: any): string {
-  const leagueName = match?.league?.name || match?.league_name || '';
-  const normalized = normalizeCompetitionName(leagueName);
-  if (normalized) return normalized;
-  return leagueName;
-}
-
-function shouldIncludeMatch(match: any): boolean {
-  const leagueName = normalizeMatchLeague(match);
-  if (isUEFACompetition(leagueName)) return true;
-  return Boolean(match.fixture?.status?.short && match.fixture.status.short !== 'NS' && match.fixture.status.short !== 'TBD' && match.fixture.status.short !== 'PST' && match.fixture.status.short !== 'CANC');
-}
-
 // ─── Main handler ─────────────────────────────────────────────────────────────
 
 export async function GET(req: NextRequest) {
@@ -156,7 +139,10 @@ export async function GET(req: NextRequest) {
     // 1b. Enrich matches with stats from API-Football ─────────────────────────
     //     /fixtures?live=all does NOT include statistics; fetch them per-match.
     //     Limit to first 15 live matches to stay within rate limits.
-    const liveOnly = matches.filter(shouldIncludeMatch);
+    const liveOnly = matches.filter(m => {
+      const s = m.fixture?.status?.short;
+      return s && s !== 'NS' && s !== 'TBD' && s !== 'PST' && s !== 'CANC';
+    });
     const statsResults = await Promise.allSettled(
       liveOnly.slice(0, 15).map(async m => {
         if (m.statistics && m.statistics.length > 0) return; // already has stats
@@ -212,14 +198,10 @@ export async function GET(req: NextRequest) {
       });
     }
 
-    // 3b. Batch-load recent notifications to avoid per-pair DB queries ────────
-    const activeUserIds = [...new Set(activeFilters.map(f => f.user_id))];
-    const notifiedSet = await loadRecentNotifications(activeUserIds);
-
     // 4. Run filter matching for every match × filter combo ────────────────────
     let notificationsSent = 0;
 
-    for (const match of liveOnly) {
+    for (const match of matches) {
       const status = match.fixture?.status?.short;
       if (!status || status === 'NS' || status === 'TBD' || status === 'PST' || status === 'CANC') continue;
 
@@ -233,8 +215,8 @@ export async function GET(req: NextRequest) {
           const result = await matchesFilter(match, filter as any);
           if (!result.matches) continue;
 
-          // Dedup — skip if already notified in last 4h (checked via batch-loaded set)
-          if (notifiedSet.has(`${filter.user_id}::${matchId}::${filter.id}`)) continue;
+          // Dedup — skip if already notified in last 4h
+          if (await alreadyNotified(filter.user_id, matchId, filter.id)) continue;
 
           // Send Telegram message
           const text = buildMessage(match, filter as any, result.matchedConditions ?? []);
@@ -248,7 +230,7 @@ export async function GET(req: NextRequest) {
             filterName: filter.name,
             homeTeam: match.teams?.home?.name ?? '',
             awayTeam: match.teams?.away?.name ?? '',
-            leagueName: normalizeMatchLeague(match),
+            leagueName: match.league?.name ?? '',
             scoreHome: match.goals?.home ?? 0,
             scoreAway: match.goals?.away ?? 0,
             matchTime: match.fixture?.status?.elapsed ?? null,

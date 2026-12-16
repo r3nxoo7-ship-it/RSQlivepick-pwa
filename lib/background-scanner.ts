@@ -181,54 +181,8 @@ class BackgroundScannerService {
       }
       // ─────────────────────────────────────────────────────────────────────────
 
-      // ── Pre-match odds enrichment (best-effort, non-blocking) ────────────────
-      // Fetch odds once per scan cycle from /api/odds/upcoming (server-cached 5min)
-      // and attach to matches by team name so pre_match_odds filter conditions work.
-      const hasOddsFilters = activeFilters.some(
-        f => f.is_active && ((f.conditions as any)?.pre_match_odds || (f.conditions as any)?.odds || (f.conditions as any)?.goal_line || (f.conditions as any)?.match_goals)
-      );
-      if (hasOddsFilters) {
-        try {
-          const oddsRes = await fetch('/api/odds/upcoming', {
-            signal: AbortSignal.timeout(5000),
-          });
-          if (oddsRes.ok) {
-            const oddsData = await oddsRes.json();
-            const oddsMap = oddsData.oddsMap || {};
-            const mapKeys = Object.keys(oddsMap);
-            if (mapKeys.length > 0) {
-              let enrichedCount = 0;
-              const cleanName = (s: string) =>
-                s.trim().toLowerCase().replace(/[-_.']/g, ' ').replace(/\s+/g, ' ').trim();
-              const looseName = (s: string) =>
-                s.trim().toLowerCase().replace(/[-_.']/g, ' ').replace(/\s+/g, ' ')
-                  .replace(/\b(\w+)s\b/g, '$1').trim();
-
-              for (const m of matches) {
-                if ((m as any).odds) continue; // already has odds
-                const hName = cleanName(m.teams?.home?.name || '');
-                const aName = cleanName(m.teams?.away?.name || '');
-                if (!hName || !aName) continue;
-
-                const entry = oddsMap[`${hName}|${aName}`]
-                  ?? oddsMap[`${looseName(m.teams!.home!.name!)}|${looseName(m.teams!.away!.name!)}`];
-                if (entry) {
-                  (m as any).odds = entry;
-                  enrichedCount++;
-                }
-              }
-              if (enrichedCount > 0) {
-                console.log(`[Scanner] Odds enrichment: attached odds to ${enrichedCount}/${matches.length} matches`);
-              }
-            }
-          }
-        } catch (oddsErr) {
-          console.warn('[Scanner] Odds enrichment failed (non-fatal):', oddsErr instanceof Error ? oddsErr.message : oddsErr);
-        }
-      }
-      // ─────────────────────────────────────────────────────────────────────────
-
       let notificationsSentThisScan = 0;
+      const completedMatches: { match_id: string; score_home: number; score_away: number }[] = [];
 
       // Enrich ALL live matches with SofaScore stats (xG, big chances, shots in box, pass accuracy, etc.)
       // SofaScore is now PRIMARY data source — always enrich for maximum filter accuracy
@@ -347,11 +301,17 @@ class BackgroundScannerService {
         }
       }
 
-      // NOTE: We no longer send completed_matches from the scanner.
-      // The live API can return stale/wrong goal data during FT transition,
-      // which caused false 0-0 scores. The finalize endpoint's auto-finalize
-      // path (runs after 2h with ESPN/API-Football verification) is more reliable.
-      // The scanner still calls finalize periodically to trigger that path.
+      // Update completed matches with final scores
+      for (const match of matches) {
+        const status = match.fixture?.status?.short;
+        if (status === 'FT' || status === 'AET' || status === 'PEN') {
+          completedMatches.push({
+            match_id: String(match.fixture.id),
+            score_home: match.goals?.home ?? 0,
+            score_away: match.goals?.away ?? 0,
+          });
+        }
+      }
 
       // Update state
       this.state.totalScans++;
@@ -360,8 +320,8 @@ class BackgroundScannerService {
       this.saveStateToStorage();
 
       // Every 5 scans (~2.5 minutes), finalize triggered matches and recalculate success rates
-      if (this.state.totalScans % 5 === 0) {
-        this.finalizeTriggeredMatches(currentUser.id);
+      if (this.state.totalScans % 5 === 0 || completedMatches.length > 0) {
+        this.finalizeTriggeredMatches(currentUser.id, completedMatches);
       }
 
       console.log(`✅ Background Scanner: Scan complete. Sent ${notificationsSentThisScan} notifications.`);
@@ -407,8 +367,8 @@ class BackgroundScannerService {
               // Always ensure we capture scores - use goals if available, fall back to 0
               score_home: (match.goals?.home !== null && match.goals?.home !== undefined) ? match.goals.home : 0,
               score_away: (match.goals?.away !== null && match.goals?.away !== undefined) ? match.goals.away : 0,
-              ht_score_home: match.score?.halftime?.home ?? (match as any).period1Home ?? null,
-              ht_score_away: match.score?.halftime?.away ?? (match as any).period1Away ?? null,
+              ht_score_home: (match as any).period1Home ?? null,
+              ht_score_away: (match as any).period1Away ?? null,
               match_status: match.fixture?.status?.short || 'ongoing',
             }),
           });
@@ -542,12 +502,18 @@ class BackgroundScannerService {
   /**
    * Finalize triggered matches and recalculate success rates
    */
-  private async finalizeTriggeredMatches(userId: string) {
+  private async finalizeTriggeredMatches(
+    userId: string,
+    completedMatches: { match_id: string; score_home: number; score_away: number }[]
+  ) {
     try {
       await fetch('/api/triggered-matches/finalize', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ user_id: userId }),
+        body: JSON.stringify({
+          user_id: userId,
+          completed_matches: completedMatches.length > 0 ? completedMatches : undefined,
+        }),
       });
     } catch {
       // Non-critical, don't log noise

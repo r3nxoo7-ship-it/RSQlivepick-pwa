@@ -1,9 +1,8 @@
 import { createClient } from '@supabase/supabase-js';
 import { NextRequest, NextResponse } from 'next/server';
-import { computeAutoSuccess, getEvaluationType, getEffectiveSuccess } from '@/lib/analytics';
+import { matchesFilter } from '@/lib/filter-engine';
 
 export const dynamic = 'force-dynamic';
-export const maxDuration = 25;
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
 const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY!;
@@ -80,29 +79,65 @@ async function fetchFinalScoreFromApiFootball(matchId: string): Promise<FinalSco
 }
 
 /**
- * Evaluates if a triggered match was successful based on goals added after trigger.
- * Uses the new goals-based approach instead of checking filter conditions at FT.
+ * Evaluates if a filter would match the final score
+ * Returns true if the filter condition was satisfied at final score
  */
 function evaluateFilterCondition(
   filter: any,
-  triggerMatch: {
-    match_time: number;
-    score_home: number;
-    score_away: number;
-    final_score_home: number;
-    final_score_away: number;
-  }
+  finalScore: { home: number; away: number; elapsed: number }
 ): boolean {
-  const evalType = getEvaluationType(filter.template_id, filter.name);
-  const result = computeAutoSuccess(
-    triggerMatch.match_time,
-    triggerMatch.score_home,
-    triggerMatch.score_away,
-    triggerMatch.final_score_home,
-    triggerMatch.final_score_away,
-    evalType
-  );
-  return result ?? false;
+  const conditions = filter.conditions || {};
+
+  // Helper to check a numeric condition
+  const checkNumeric = (actual: number, min?: number, max?: number): boolean => {
+    if (min !== undefined && actual < min) return false;
+    if (max !== undefined && actual > max) return false;
+    return true;
+  };
+
+  // Evaluate each condition
+  for (const [key, value] of Object.entries(conditions)) {
+    if (!value || typeof value !== 'object') continue;
+
+    const v = value as any;
+    let conditionMet = true;
+
+    switch (key) {
+      case 'goals': {
+        const total = finalScore.home + finalScore.away;
+        if (v.team === 'home') {
+          conditionMet = checkNumeric(finalScore.home, v.min, v.max);
+        } else if (v.team === 'away') {
+          conditionMet = checkNumeric(finalScore.away, v.min, v.max);
+        } else {
+          conditionMet = checkNumeric(total, v.min, v.max);
+        }
+        break;
+      }
+
+      case 'corners':
+      case 'shots_on_target':
+      case 'total_shots':
+      case 'yellow_cards':
+      case 'red_cards':
+      case 'fouls':
+      case 'offsides': {
+        // These require live stats which we may not have at finalize time
+        // For now, we'll assume they could be true (be permissive)
+        // Better to count a filter as successful if goals condition passed
+        conditionMet = true;
+        break;
+      }
+
+      default:
+        conditionMet = true;
+    }
+
+    // If any condition is not met, filter fails
+    if (!conditionMet) return false;
+  }
+
+  return true; // All conditions checked and passed
 }
 
 /**
@@ -128,44 +163,26 @@ export async function POST(request: NextRequest) {
     let updatedCount = 0;
 
     // Optional repair mode: re-fetch FT scores for recent finished matches and correct wrong stored finals.
-    // Prioritizes matches with suspicious scores (final < trigger) over all matches.
+    // Opt-in to avoid unexpected writes and API usage.
     if (repair === true) {
       const { data: recentFinished } = await supabaseAdmin
         .from('triggered_matches')
-        .select('match_id, home_team, away_team, score_home, score_away, final_score_home, final_score_away')
+        .select('match_id, home_team, away_team, final_score_home, final_score_away')
         .eq('user_id', user_id)
         .eq('match_status', 'finished')
         .order('triggered_at', { ascending: false })
-        .limit(500);
+        .limit(200);
 
-      // Prioritize: first repair matches with suspicious scores, then others
-      const suspicious = new Map<string, { homeTeam: string; awayTeam: string }>();
-      const normal = new Map<string, { homeTeam: string; awayTeam: string }>();
-
+      const unique = new Map<string, { homeTeam: string; awayTeam: string }>();
       for (const t of recentFinished || []) {
-        if (suspicious.has(t.match_id) || normal.has(t.match_id)) continue;
-        const teams = { homeTeam: t.home_team, awayTeam: t.away_team };
-
-        const triggerTotal = (t.score_home ?? 0) + (t.score_away ?? 0);
-        const isMissing = t.final_score_home == null || t.final_score_away == null;
-        const isSuspicious = !isMissing && ((t.final_score_home ?? 0) + (t.final_score_away ?? 0)) < triggerTotal;
-
-        if (isMissing || isSuspicious) {
-          suspicious.set(t.match_id, teams);
-        } else {
-          normal.set(t.match_id, teams);
+        if (!unique.has(t.match_id)) {
+          unique.set(t.match_id, { homeTeam: t.home_team, awayTeam: t.away_team });
         }
-      }
-
-      // Repair suspicious matches first (all of them), then up to 25 normal ones
-      const toRepair = new Map([...suspicious]);
-      for (const [matchId, teams] of normal) {
-        if (toRepair.size >= 50) break;
-        toRepair.set(matchId, teams);
+        if (unique.size >= 25) break; // cap per call
       }
 
       let repairedMatches = 0;
-      for (const [matchId, teams] of toRepair) {
+      for (const [matchId, teams] of unique) {
         let score: FinalScore | null = null;
 
         // 1) ESPN by id only if teams match (prevents ID collision)
@@ -226,93 +243,19 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({
         success: true,
         repaired: repairedMatches,
-        suspicious: suspicious.size,
-        message: `Repair complete. ${suspicious.size} suspicious scores checked.`,
+        message: 'Repair complete',
       });
     }
 
     if (completed_matches && completed_matches.length > 0) {
-      // Verify each completed match score before writing.
-      // The scanner's reported scores can be stale/wrong, so we always
-      // cross-check against the trigger-time score and external sources.
+      // Mark triggered matches as finished with final scores
       for (const cm of completed_matches) {
-        const hasValidScores = typeof cm.score_home === 'number' && typeof cm.score_away === 'number';
-
-        // Look up the triggered match to get trigger-time score for sanity check
-        const { data: tmRow } = await supabaseAdmin
-          .from('triggered_matches')
-          .select('home_team, away_team, score_home, score_away')
-          .eq('user_id', user_id)
-          .eq('match_id', String(cm.match_id))
-          .eq('match_status', 'ongoing')
-          .limit(1)
-          .single();
-
-        if (!tmRow) continue; // No ongoing match to finalize
-
-        // Sanity check: final goals can never be less than trigger-time goals
-        const triggerTotal = (tmRow.score_home ?? 0) + (tmRow.score_away ?? 0);
-        const reportedTotal = hasValidScores ? (cm.score_home + cm.score_away) : -1;
-        const isSuspicious = !hasValidScores || reportedTotal < triggerTotal;
-
-        if (isSuspicious) {
-          // Score is suspicious — try to verify from ESPN/API-Football
-          let verifiedScore: { home: number; away: number } | null = null;
-          try {
-            const { data: espnMatch } = await supabaseAdmin
-              .from('espn_matches')
-              .select('home_team_name, away_team_name, home_score, away_score, status')
-              .eq('id', String(cm.match_id))
-              .single();
-
-            if (
-              espnMatch &&
-              espnMatch.status === 'completed' &&
-              teamNamesRoughlyMatch(tmRow.home_team, espnMatch.home_team_name) &&
-              teamNamesRoughlyMatch(tmRow.away_team, espnMatch.away_team_name) &&
-              typeof espnMatch.home_score === 'number' &&
-              typeof espnMatch.away_score === 'number'
-            ) {
-              verifiedScore = { home: espnMatch.home_score, away: espnMatch.away_score };
-            }
-          } catch { /* ignore */ }
-
-          if (!verifiedScore) {
-            verifiedScore = await fetchFinalScoreFromApiFootball(String(cm.match_id));
-          }
-
-          if (verifiedScore && (verifiedScore.home + verifiedScore.away) >= triggerTotal) {
-            const { error } = await supabaseAdmin
-              .from('triggered_matches')
-              .update({
-                match_status: 'finished',
-                final_score_home: verifiedScore.home,
-                final_score_away: verifiedScore.away,
-              })
-              .eq('user_id', user_id)
-              .eq('match_id', String(cm.match_id))
-              .eq('match_status', 'ongoing');
-            if (!error) updatedCount++;
-          } else {
-            // Can't verify — mark finished without score, backfill will fix later
-            const { error } = await supabaseAdmin
-              .from('triggered_matches')
-              .update({ match_status: 'finished' })
-              .eq('user_id', user_id)
-              .eq('match_id', String(cm.match_id))
-              .eq('match_status', 'ongoing');
-            if (!error) updatedCount++;
-          }
-          continue;
-        }
-
-        // Score looks valid (total >= trigger total) — write it
         const { error } = await supabaseAdmin
           .from('triggered_matches')
           .update({
             match_status: 'finished',
-            final_score_home: cm.score_home,
-            final_score_away: cm.score_away,
+            final_score_home: cm.score_home ?? null,
+            final_score_away: cm.score_away ?? null,
           })
           .eq('user_id', user_id)
           .eq('match_id', String(cm.match_id))
@@ -321,14 +264,14 @@ export async function POST(request: NextRequest) {
         if (!error) updatedCount++;
       }
     } else {
-      // Auto-finalize: mark old 'ongoing'/'LIVE' matches (>2 hours) as finished
-      // Most matches end within ~105 min of kickoff; 2h after last trigger is safe
-      const cutoff = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
+      // Auto-finalize: mark old 'ongoing' matches (>30 minutes) as finished
+      // Most matches end within ~105 min of kickoff; 30 min after trigger is safe
+      const cutoff = new Date(Date.now() - 30 * 60 * 1000).toISOString();
       const { data: ongoingMatches } = await supabaseAdmin
         .from('triggered_matches')
         .select('id, match_id, home_team, away_team')
         .eq('user_id', user_id)
-        .in('match_status', ['ongoing', 'LIVE', '1H', '2H', 'HT'])
+        .eq('match_status', 'ongoing')
         .lt('triggered_at', cutoff);
 
       if (ongoingMatches && ongoingMatches.length > 0) {
@@ -395,29 +338,21 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // Backfill: patch any previously-finalized matches with missing or suspicious final scores
-    // Suspicious = final total goals < trigger total goals (impossible — goals can't decrease)
-    const { data: backfillCandidates } = await supabaseAdmin
+    // Backfill: patch any previously-finalized matches missing final scores
+    const { data: missingScores } = await supabaseAdmin
       .from('triggered_matches')
-      .select('id, match_id, home_team, away_team, score_home, score_away, final_score_home, final_score_away')
+      .select('id, match_id, home_team, away_team')
       .eq('user_id', user_id)
       .eq('match_status', 'finished')
-      .limit(100);
+      .is('final_score_home', null)
+      .limit(50);
 
-    const needsBackfill = (backfillCandidates || []).filter((m: any) => {
-      if (m.final_score_home == null) return true;
-      // Suspicious: final < trigger
-      const triggerTotal = (m.score_home ?? 0) + (m.score_away ?? 0);
-      const finalTotal = (m.final_score_home ?? 0) + (m.final_score_away ?? 0);
-      return finalTotal < triggerTotal;
-    });
-
-    if (needsBackfill.length > 0) {
-      const backfillMatchIds = [...new Set(needsBackfill.map((m: any) => m.match_id))];
+    if (missingScores && missingScores.length > 0) {
+      const backfillMatchIds = [...new Set(missingScores.map(m => m.match_id))];
       const backfillScoreMap = new Map<string, { home: number | null; away: number | null }>();
 
       for (const matchId of backfillMatchIds) {
-        const tm = needsBackfill.find((m: any) => m.match_id === matchId);
+        const tm = (missingScores as any[]).find((m) => m.match_id === matchId);
         try {
           const { data: espnMatch } = await supabaseAdmin
             .from('espn_matches')
@@ -445,9 +380,9 @@ export async function POST(request: NextRequest) {
         }
       }
 
-      for (const tm of needsBackfill) {
+      for (const tm of missingScores) {
         const scores = backfillScoreMap.get(tm.match_id);
-        if (scores && scores.home != null && scores.away != null) {
+        if (scores) {
           await supabaseAdmin
             .from('triggered_matches')
             .update({
@@ -460,10 +395,10 @@ export async function POST(request: NextRequest) {
     }
 
     // Now recalculate success_rate for all user's filters
-    // Get all user's filters with their conditions and template_id
+    // Get all user's filters with their conditions
     const { data: filters } = await supabaseAdmin
       .from('filters')
-      .select('id, trigger_count, conditions, name, template_id')
+      .select('id, trigger_count, conditions')
       .eq('user_id', user_id);
 
     if (filters && filters.length > 0) {
@@ -471,7 +406,7 @@ export async function POST(request: NextRequest) {
         // Get all triggered matches for this filter
         const { data: triggers } = await supabaseAdmin
           .from('triggered_matches')
-          .select('id, match_time, score_home, score_away, final_score_home, final_score_away, match_status, user_feedback, auto_success')
+          .select('id, match_time, score_home, score_away, final_score_home, final_score_away, match_status')
           .eq('filter_id', filter.id)
           .eq('user_id', user_id);
 
@@ -480,38 +415,41 @@ export async function POST(request: NextRequest) {
         const finishedTriggers = triggers.filter(t => t.match_status === 'finished');
         if (finishedTriggers.length === 0) continue;
 
-        // Calculate auto_success for each finished trigger and store it
+        // Calculate success: count how many matches had the predicted outcome at full time
         let successCount = 0;
         let evaluableCount = 0;
         for (const t of finishedTriggers) {
+          // Only evaluate if we have a final score — trigger-time score is always
+          // true (that's why it triggered) so using it inflates success rate to 100%
           if (t.final_score_home == null || t.final_score_away == null) continue;
-          if (t.score_home == null || t.score_away == null) continue;
           evaluableCount++;
-
-          const autoSuccess = evaluateFilterCondition(filter, {
-            match_time: t.match_time ?? 60,
-            score_home: t.score_home as number,
-            score_away: t.score_away as number,
-            final_score_home: t.final_score_home as number,
-            final_score_away: t.final_score_away as number,
-          });
-
-          // Store auto_success if not already set
-          if (t.auto_success == null) {
-            await supabaseAdmin
-              .from('triggered_matches')
-              .update({ auto_success: autoSuccess })
-              .eq('id', t.id);
+          const finalScore = {
+            home: t.final_score_home as number,
+            away: t.final_score_away as number,
+            elapsed: 90,
+          };
+          if (evaluateFilterCondition(filter, finalScore)) {
+            successCount++;
           }
-
-          // Use effective success: user_feedback > auto_success
-          const effective = getEffectiveSuccess(t.user_feedback, autoSuccess);
-          if (effective === true) successCount++;
         }
 
-        const successRate = evaluableCount > 0
+        const scoreBasedRate = evaluableCount > 0
           ? Math.round((successCount / evaluableCount) * 10000) / 100
-          : null;
+          : null; // null = no data yet, don't overwrite existing rate
+
+        // Check if user has given feedback — feedback-based rate takes priority
+        const { data: feedbackTriggers } = await supabaseAdmin
+          .from('triggered_matches')
+          .select('user_feedback')
+          .eq('filter_id', filter.id)
+          .eq('user_id', user_id)
+          .not('user_feedback', 'is', null);
+
+        let successRate: number | null = scoreBasedRate;
+        if (feedbackTriggers && feedbackTriggers.length > 0) {
+          const positive = feedbackTriggers.filter((t: any) => t.user_feedback === true).length;
+          successRate = Math.round((positive / feedbackTriggers.length) * 10000) / 100;
+        }
 
         // Only update success_rate if we actually have data to compute it from
         const updatePayload: Record<string, any> = {
