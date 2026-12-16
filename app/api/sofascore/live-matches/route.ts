@@ -114,7 +114,7 @@ function espnMatchToLiveMatch(m: ESPNAPI.ESPNMatch, leagueName: string): any {
  * Fetches summary stats for up to 25 live matches so the filter engine works.
  */
 async function fetchFromESPNAPI(): Promise<any[]> {
-  const leagues = ESPNAPI.ALL_EUROPEAN_SOCCER_LEAGUES;
+  const leagues = await ESPNAPI.getActiveTodayLeagues();
   const today = new Date().toISOString().slice(0, 10).replace(/-/g, '');
 
   // Query each league for today with the supported single-date scoreboard format.
