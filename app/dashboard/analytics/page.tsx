@@ -1019,7 +1019,7 @@ export default function AnalyticsPage() {
                                             <div key={l.name} className="flex items-center gap-2">
                                               <span className="text-[10px] text-white truncate w-28 shrink-0">{l.name}</span>
                                               <div className="flex-1 h-1.5 bg-white/10 rounded-full overflow-hidden">
-                                                <div className={`h-full rounded-full bg-accent-purple w-[${pct}%]`} />
+                                                <div className="h-full rounded-full bg-accent-purple" style={{ width: `${pct}%` }} />
                                               </div>
                                               <span className="text-[10px] text-text-muted w-5 text-right shrink-0">{l.count}</span>
                                               {l.successRate !== null && (
@@ -1048,10 +1048,11 @@ export default function AnalyticsPage() {
                                             <div key={b.range} className="flex-1 flex flex-col items-center gap-0.5">
                                               <div className="w-full flex items-end justify-center h-9">
                                                 <div
-                                                  className={`w-full rounded-t h-[${barH}px] ${
+                                                  className={`w-full rounded-t ${
                                                     b.successRate !== null && b.successRate >= 65 ? 'bg-accent-green/60' :
                                                     b.successRate !== null && b.successRate < 45  ? 'bg-red-400/50' : 'bg-accent-cyan/50'
                                                   }`}
+                                                  style={{ height: `${barH}px` }}
                                                 />
                                               </div>
                                               <span className="text-[9px] text-text-muted">{b.range}&apos;</span>
@@ -1311,7 +1312,8 @@ function CategoryBar({
       </div>
       <div className="h-1.5 bg-glass-light rounded-full overflow-hidden">
         <div
-          className={`h-full shrink-0 rounded-full ${color} transition-all w-[${pctInt}%]`}
+          className={`h-full shrink-0 rounded-full ${color} transition-all`}
+          style={{ width: `${pctInt}%` }}
         />
       </div>
     </div>

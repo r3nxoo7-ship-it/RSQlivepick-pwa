@@ -936,10 +936,12 @@ function StatMomentumGauge({ homeStats, awayStats }: { homeStats: Record<string,
         </div>
         <div className="relative h-5 rounded-full overflow-hidden bg-white/5 flex">
           <div
-            className={`h-full shrink-0 transition-all duration-700 bg-gradient-to-r from-accent-cyan/70 to-accent-cyan/35 w-[${homePosPercent}%]`}
+            className="h-full shrink-0 transition-all duration-700 bg-gradient-to-r from-accent-cyan/70 to-accent-cyan/35"
+            style={{ width: `${homePosPercent}%` }}
           />
           <div
-            className={`h-full shrink-0 transition-all duration-700 bg-gradient-to-l from-accent-blue/70 to-accent-blue/35 w-[${awayPosPercent}%]`}
+            className="h-full shrink-0 transition-all duration-700 bg-gradient-to-l from-accent-blue/70 to-accent-blue/35"
+            style={{ width: `${awayPosPercent}%` }}
           />
           <div className="absolute left-1/2 top-0 bottom-0 w-px bg-white/25" />
           {/* Percentage labels inside bar */}
@@ -992,7 +994,7 @@ function StatMomentumGauge({ homeStats, awayStats }: { homeStats: Record<string,
             {/* Home bar (grows upward, aligned right of center) */}
             <div className="flex flex-col items-end justify-end flex-1">
               <span className="text-[9px] font-bold text-accent-cyan mb-0.5">{homeStats.dangerousAttacks}</span>
-              <div className={`w-full max-w-[80px] ml-auto rounded-t transition-all duration-700 bg-accent-cyan/60 h-[${homeDangerH}px]`} />
+              <div className="w-full max-w-[80px] ml-auto rounded-t transition-all duration-700 bg-accent-cyan/60" style={{ height: `${homeDangerH}px` }} />
             </div>
             {/* Center label */}
             <div className="shrink-0 flex flex-col items-center justify-end gap-0.5 pb-0.5">
@@ -1001,7 +1003,7 @@ function StatMomentumGauge({ homeStats, awayStats }: { homeStats: Record<string,
             {/* Away bar */}
             <div className="flex flex-col items-start justify-end flex-1">
               <span className="text-[9px] font-bold text-accent-blue mb-0.5">{awayStats.dangerousAttacks}</span>
-              <div className={`w-full max-w-[80px] mr-auto rounded-t transition-all duration-700 bg-accent-blue/60 h-[${awayDangerH}px]`} />
+              <div className="w-full max-w-[80px] mr-auto rounded-t transition-all duration-700 bg-accent-blue/60" style={{ height: `${awayDangerH}px` }} />
             </div>
           </div>
         </div>
@@ -1011,7 +1013,8 @@ function StatMomentumGauge({ homeStats, awayStats }: { homeStats: Record<string,
       <div className="flex items-center gap-2 pt-1 border-t border-white/8">
         <div className="flex-1 relative h-2 rounded-full bg-white/5">
           <div
-            className={`absolute top-0 bottom-0 rounded-full transition-all duration-700 min-w-[2px] ${momentumBarGradient} left-[${momentumLeftPct}%] w-[${momentumWidthPct}%]`}
+            className={`absolute top-0 bottom-0 rounded-full transition-all duration-700 min-w-[2px] ${momentumBarGradient}`}
+            style={{ left: `${momentumLeftPct}%`, width: `${momentumWidthPct}%` }}
           />
           <div className="absolute left-1/2 top-0 bottom-0 w-px bg-white/20" />
         </div>
@@ -1052,10 +1055,12 @@ function StatsBreakdown({ homeStats, awayStats, match }: { homeStats: Record<str
             </span>
             <div className="flex-1 h-1.5 bg-white/5 rounded-full overflow-hidden flex">
               <div
-                className={`h-full shrink-0 rounded-l-full transition-all duration-500 ${homeLead ? 'bg-accent-cyan' : 'bg-accent-cyan/30'} w-[${homePercent}%]`}
+                className={`h-full shrink-0 rounded-l-full transition-all duration-500 ${homeLead ? 'bg-accent-cyan' : 'bg-accent-cyan/30'}`}
+                style={{ width: `${homePercent}%` }}
               />
               <div
-                className={`h-full shrink-0 rounded-r-full transition-all duration-500 ${awayLead ? 'bg-accent-blue' : 'bg-accent-blue/30'} w-[${100 - homePercent}%]`}
+                className={`h-full shrink-0 rounded-r-full transition-all duration-500 ${awayLead ? 'bg-accent-blue' : 'bg-accent-blue/30'}`}
+                style={{ width: `${100 - homePercent}%` }}
               />
             </div>
             <span className={`w-5 text-left font-bold ${awayLead ? 'text-accent-blue' : 'text-text-secondary'}`}>
