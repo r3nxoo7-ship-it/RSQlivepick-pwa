@@ -348,20 +348,16 @@ export async function getActiveTodayLeagues(): Promise<LeagueConfig[]> {
     return _activeTodayCache.leagues;
   }
 
-  // ESPN date format: YYYYMMDD. Use a 7-day range so leagues with only upcoming
-  // matches (next week) are also detected as active.
+  // ESPN's scoreboard endpoint accepts a single YYYYMMDD date, not a date range.
   const todayStr = today.replace(/-/g, '');
-  const weekLaterStr = new Date(now + 7 * 24 * 60 * 60 * 1000)
-    .toISOString().slice(0, 10).replace(/-/g, '');
-  const dateRange = `${todayStr}-${weekLaterStr}`;
 
   const active: LeagueConfig[] = [];
 
-  // Check all leagues in parallel — single range query per league (3× fewer requests)
+  // Check all leagues in parallel using one single-day query per league.
   const results = await Promise.allSettled(
     ALL_EUROPEAN_SOCCER_LEAGUES.map(async (cfg) => {
       try {
-        const url = `https://site.api.espn.com/apis/site/v2/sports/${cfg.sport}/${cfg.league}/scoreboard?dates=${dateRange}&limit=1`;
+        const url = `https://site.api.espn.com/apis/site/v2/sports/${cfg.sport}/${cfg.league}/scoreboard?dates=${todayStr}&limit=1`;
         const res = await fetch(url, {
           headers: { 'User-Agent': 'LivePick-PWA/1.0' },
           cache: 'no-store',

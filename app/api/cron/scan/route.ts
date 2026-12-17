@@ -1,7 +1,7 @@
 /**
  * GET/POST /api/cron/scan
  *
- * Vercel Cron Job — runs every minute (configured in vercel.json).
+ * Vercel Hobby Cron Job — runs daily at 01:00 UTC (configured in vercel.json).
  * Scans live football matches against every user's active Telegram-enabled filters
  * and sends notifications when conditions are met.
  *
@@ -117,7 +117,11 @@ export async function GET(req: NextRequest) {
   const authHeader = req.headers.get('authorization');
   const cronSecret = process.env.CRON_SECRET;
 
-  if (cronSecret && authHeader !== `Bearer ${cronSecret}`) {
+  if (!cronSecret) {
+    console.error('[CronScan] CRON_SECRET is not configured');
+    return NextResponse.json({ error: 'Cron is not configured' }, { status: 503 });
+  }
+  if (authHeader !== `Bearer ${cronSecret}`) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 

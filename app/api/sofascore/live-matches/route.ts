@@ -109,25 +109,18 @@ function espnMatchToLiveMatch(m: ESPNAPI.ESPNMatch, leagueName: string): any {
 
 
 /**
- * Fetch live + upcoming matches from ESPN.
+ * Fetch live + today's scheduled matches from ESPN.
  * - Uses getActiveTodayLeagues() so ALL leagues with matches today are covered.
  * - Fetches summary stats for up to 25 live matches so the filter engine works.
- * - Includes both in_progress (live) and scheduled (upcoming) matches.
+ * - Uses the single-day date format supported by ESPN's scoreboard endpoint.
  */
 async function fetchFromESPNAPI(): Promise<any[]> {
   const activeLeagues = await ESPNAPI.getActiveTodayLeagues();
+  const today = new Date().toISOString().slice(0, 10).replace(/-/g, '');
 
-  // Build a 7-day date range so upcoming matches (next week) are included.
-  // ESPN accepts dates=YYYYMMDD-YYYYMMDD on the scoreboard endpoint.
-  const now = Date.now();
-  const todayStr = new Date(now).toISOString().slice(0, 10).replace(/-/g, '');
-  const weekLaterStr = new Date(now + 7 * 24 * 60 * 60 * 1000)
-    .toISOString().slice(0, 10).replace(/-/g, '');
-  const dateRange = `${todayStr}-${weekLaterStr}`;
-
-  // Fetch all matches across active leagues in parallel (7-day window)
+  // Fetch today's matches across active leagues in parallel.
   const leagueResults = await Promise.allSettled(
-    activeLeagues.map(cfg => ESPNAPI.getLeagueMatches(cfg.sport, cfg.league, dateRange))
+    activeLeagues.map(cfg => ESPNAPI.getLeagueMatches(cfg.sport, cfg.league, today))
   );
 
   // Collect all non-completed matches, tracking which league config each belongs to
@@ -168,7 +161,7 @@ export async function GET() {
     let source = 'sofascore';
 
     // ESPN: works from Vercel, free, covers all leagues, includes stats via summary API.
-    // Returns both live (in_progress) and upcoming (scheduled) matches.
+    // Returns both live (in_progress) and today's scheduled matches.
     if (!matches || matches.length === 0) {
       try {
         const espnMatches = await fetchFromESPNAPI();

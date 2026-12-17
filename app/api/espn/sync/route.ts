@@ -2,9 +2,7 @@
 // ESPN SYNC API ROUTE
 // ============================================
 // POST /api/espn/sync
-// Called every 1 minute by cron job
-// Fetches from ESPN once, saves to Supabase
-// All users read from Supabase
+// Protected server-side sync endpoint; browser clients must not call it.
 
 import { NextRequest, NextResponse } from 'next/server';
 import * as espnSync from '@/lib/espn-sync';
@@ -14,10 +12,18 @@ export const revalidate = 0;
 
 /**
  * POST /api/espn/sync
- * Sync ESPN data to Supabase
- * Called every 10 minute by client-side cron
+ * Sync ESPN data to Supabase. Requires CRON_SECRET authorization.
  */
 export async function POST(request: NextRequest) {
+  const cronSecret = process.env.CRON_SECRET;
+  if (!cronSecret) {
+    console.error('[API] CRON_SECRET is not configured for ESPN sync');
+    return NextResponse.json({ error: 'Sync is not configured' }, { status: 503 });
+  }
+  if (request.headers.get('authorization') !== `Bearer ${cronSecret}`) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+
   try {
     console.log('📨 [API] ESPN sync endpoint called');
 
