@@ -30,42 +30,42 @@ import { authHelpers } from '@/lib/supabase';
 
 const navigation = [
   {
-    name: 'Home',
+    name: 'Acasă',
     href: '/dashboard',
     icon: Home,
   },
   {
-    name: 'Live',
+    name: 'Meciuri live',
     href: '/dashboard/live',
     icon: Activity,
   },
   {
-    name: 'Matches',
+    name: 'Meciuri',
     href: '/dashboard/matches',
     icon: BarChart3,
   },
   {
-    name: 'History',
+    name: 'Istoric',
     href: '/dashboard/history',
     icon: Clock,
   },
   {
-    name: 'Filters',
+    name: 'Filtre',
     href: '/dashboard/filters',
     icon: Filter,
   },
   {
-    name: 'Analytics',
+    name: 'Analitică',
     href: '/dashboard/analytics',
     icon: TrendingUp,
   },
   {
-    name: 'Notifications',
+    name: 'Notificări',
     href: '/dashboard/notifications',
     icon: Bell,
   },
   {
-    name: 'Library',
+    name: 'Bibliotecă',
     href: '/dashboard/library',
     icon: BookOpen,
   },
@@ -141,7 +141,7 @@ export default function DashboardLayout({
                   className="group flex gap-x-3 rounded-md p-3 text-sm leading-6 font-semibold text-text-secondary hover:text-text-primary hover:bg-glass-light transition-all"
                 >
                   <Settings className="h-5 w-5 shrink-0" />
-                  Settings
+                  Setări
                 </Link>
                 
                 <button
@@ -149,7 +149,7 @@ export default function DashboardLayout({
                   className="w-full group flex gap-x-3 rounded-md p-3 text-sm leading-6 font-semibold text-accent-red hover:bg-accent-red/10 transition-all"
                 >
                   <LogOut className="h-5 w-5 shrink-0" />
-                  Logout
+                  Deconectare
                 </button>
               </li>
             </ul>
@@ -164,7 +164,7 @@ export default function DashboardLayout({
           className="-m-2.5 p-2.5 text-text-secondary lg:hidden hover:text-accent-cyan transition-colors"
           onClick={() => setMobileMenuOpen(true)}
         >
-          <span className="sr-only">Open sidebar</span>
+          <span className="sr-only">Deschide meniul</span>
           <Menu className="h-6 w-6" />
         </button>
         
@@ -234,7 +234,7 @@ export default function DashboardLayout({
                     className="-mx-3 flex gap-x-3 rounded-lg px-3 py-2.5 text-base font-semibold leading-7 text-text-secondary hover:bg-glass-light"
                   >
                     <Settings className="h-6 w-6 shrink-0" />
-                    Settings
+                    Setări
                   </Link>
                 </div>
               </div>
