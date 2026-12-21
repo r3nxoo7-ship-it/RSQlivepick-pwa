@@ -44,13 +44,34 @@ function usePersisted<T>(key: string, initial: T) {
   return [value, set] as const;
 }
 
-async function notify(title: string, body: string, tag: string) {
+// Clicking the alert opens this match's detail panel (url handled by the service worker).
+async function notify(title: string, body: string, tag: string, matchId: number) {
   if (typeof window === 'undefined' || !('Notification' in window) || Notification.permission !== 'granted') return;
+  const url = `/dashboard/live?match=${matchId}`;
   try {
     const reg = await navigator.serviceWorker?.getRegistration();
-    if (reg) await reg.showNotification(title, { body, tag, icon: '/icons/icon-512x512.svg' });
-    else new Notification(title, { body, tag });
+    if (reg) await reg.showNotification(title, { body, tag, icon: '/icons/icon-512x512.svg', data: { url } });
+    else {
+      const n = new Notification(title, { body, tag });
+      n.onclick = () => { window.focus(); window.location.href = url; };
+    }
   } catch { /* ignore */ }
+}
+
+interface PickGroup { key: string; home: string; away: string; league: string; picks: Pick[]; latest: string }
+
+function groupPicks(list: Pick[]): PickGroup[] {
+  const map = new Map<string, PickGroup>();
+  for (const p of list) {
+    const key = `${p.match_id}|${p.home_team}|${p.away_team}`;
+    let g = map.get(key);
+    if (!g) { g = { key, home: p.home_team, away: p.away_team, league: p.league_name, picks: [], latest: p.triggered_at }; map.set(key, g); }
+    g.picks.push(p);
+    if (p.triggered_at > g.latest) g.latest = p.triggered_at;
+  }
+  const groups = [...map.values()];
+  groups.forEach((g) => g.picks.sort((a, b) => a.triggered_at.localeCompare(b.triggered_at)));
+  return groups.sort((a, b) => b.latest.localeCompare(a.latest));
 }
 
 function dayChips(direction: 1 | -1, count: number) {
@@ -79,6 +100,8 @@ export default function LivePage() {
   const [filters, setFilters] = useState<Filter[]>([]);
   const [history, setHistory] = useState<Pick[]>([]);
   const [open, setOpen] = useState<MatchRow | null>(null);
+  const [openFromUrl, setOpenFromUrl] = useState<number | null>(null);
+  const [expanded, setExpanded] = useState<string | null>(null);
 
   const [dayIndex, setDayIndex] = useState(0);
   const [fixtures, setFixtures] = useState<Record<string, MatchRow[]>>({});
@@ -125,12 +148,12 @@ export default function LivePage() {
         const key = `${id}:${h.filter.id}`;
         if (alerted.current.has(key)) continue;
         alerted.current.add(key);
-        notify(`🎯 ${h.filter.name}`, `${m.home} ${m.score?.join('-') ?? ''} ${m.away} · ${m.minute ?? ''}'`, key);
+        notify(`🎯 ${h.filter.name}`, `${m.home} ${m.score?.join('-') ?? ''} ${m.away} · ${m.minute ?? ''}'`, key, m.id);
       }
     });
     for (const g of goals) {
       if (!pins.has(g.id)) continue;
-      notify('⚽ GOAL', `${g.home} ${g.score?.join('-')} ${g.away} · ${g.minute ?? ''}'`, `goal:${g.id}:${g.score?.join('-')}`);
+      notify('⚽ GOAL', `${g.home} ${g.score?.join('-')} ${g.away} · ${g.minute ?? ''}'`, `goal:${g.id}:${g.score?.join('-')}`, g.id);
     }
     try { sessionStorage.setItem('lp_alerted', JSON.stringify([...alerted.current].slice(-500))); } catch { /* ignore */ }
   }, [hits, goals, alerts, matches, pins]);
@@ -214,6 +237,23 @@ export default function LivePage() {
 
   const liveCount = matches.filter((m) => m.status === 'live' || m.status === 'ht').length;
   const openHits = open ? (hits.get(open.id) ?? []).map((h) => ({ name: h.filter.name, result: h.result })) : undefined;
+  // Arriving from an alert (/dashboard/live?match=ID): open that match once the live data is in.
+  useEffect(() => {
+    const id = Number(new URLSearchParams(window.location.search).get('match'));
+    if (id) setOpenFromUrl(id);
+  }, []);
+  useEffect(() => {
+    if (!openFromUrl || !matches.length) return;
+    const m = matches.find((x) => x.id === openFromUrl);
+    if (m) setOpen(m);
+    else setView('picks'); // match already finished: show the pick history instead
+    setOpenFromUrl(null);
+    const url = new URL(window.location.href);
+    url.searchParams.delete('match');
+    window.history.replaceState(null, '', url.pathname + url.search);
+  }, [openFromUrl, matches]);
+
+  const pickGroups = useMemo(() => groupPicks(history), [history]);
   const openLive = open ? matches.find((m) => m.id === open.id) ?? open : null;
 
   return (
@@ -377,30 +417,56 @@ export default function LivePage() {
               <span className="text-[11px] text-text-muted">Rate each pick: your ratings set every filter&apos;s win rate</span>
             </div>
             <ul className="divide-y divide-glass-light">
-              {history.map((p) => (
-                <li key={p.id} className="px-3 py-2 flex items-center gap-3">
-                  <div className="min-w-0 flex-1">
-                    <p className="text-xs font-semibold text-accent-cyan truncate">🎯 {p.filter_name}</p>
-                    <p className="text-sm font-medium truncate">{p.home_team} – {p.away_team}</p>
-                    <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[11px]">
-                      <span className="px-1.5 py-0.5 rounded bg-glass-light tabular-nums">At {p.match_time}&apos;: <b>{p.score_home}-{p.score_away}</b></span>
-                      {p.final_score_home !== null && p.final_score_away !== null ? (
-                        <span className="px-1.5 py-0.5 rounded bg-accent-cyan/15 text-accent-cyan tabular-nums">
-                          FT: <b>{p.final_score_home}-{p.final_score_away}</b>
-                          {' '}(+{p.final_score_home + p.final_score_away - p.score_home - p.score_away} after)
-                        </span>
-                      ) : (
-                        <span className="px-1.5 py-0.5 rounded bg-accent-amber/15 text-accent-amber">{p.match_status === 'LIVE' ? 'Waiting for full time' : 'No final score'}</span>
-                      )}
-                      <span className="text-text-muted truncate">{p.league_name} · {new Date(p.triggered_at).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</span>
-                    </div>
-                  </div>
-                  <div className="flex gap-1 shrink-0">
-                    <button onClick={() => rate(p, true)} aria-label="Won" className={`p-2 rounded-lg border ${p.user_feedback === true ? 'bg-accent-green/20 border-accent-green/50 text-accent-green' : 'border-glass-medium text-text-muted hover:text-accent-green'}`}><ThumbsUp className="w-4 h-4" /></button>
-                    <button onClick={() => rate(p, false)} aria-label="Lost" className={`p-2 rounded-lg border ${p.user_feedback === false ? 'bg-accent-red/20 border-accent-red/50 text-accent-red' : 'border-glass-medium text-text-muted hover:text-accent-red'}`}><ThumbsDown className="w-4 h-4" /></button>
-                  </div>
-                </li>
-              ))}
+              {pickGroups.map((g) => {
+                const last = g.picks[g.picks.length - 1];
+                const first = g.picks[0];
+                const ft = last.final_score_home !== null && last.final_score_away !== null;
+                const isOpen = expanded === g.key;
+                const liveMatch = matches.find((m) => String(m.id) === String(first.match_id));
+                return (
+                  <li key={g.key}>
+                    <button onClick={() => setExpanded(isOpen ? null : g.key)} className="w-full px-3 py-2.5 flex items-center gap-3 text-left hover:bg-glass-light">
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-semibold truncate">{g.home} – {g.away}</p>
+                        <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[11px]">
+                          <span className="px-1.5 py-0.5 rounded bg-glass-light tabular-nums">First pick {first.match_time}&apos;: <b>{first.score_home}-{first.score_away}</b></span>
+                          {ft ? (
+                            <span className="px-1.5 py-0.5 rounded bg-accent-cyan/15 text-accent-cyan tabular-nums">FT: <b>{last.final_score_home}-{last.final_score_away}</b></span>
+                          ) : (
+                            <span className="px-1.5 py-0.5 rounded bg-accent-amber/15 text-accent-amber">{last.match_status === 'LIVE' ? 'Waiting for full time' : 'No final score'}</span>
+                          )}
+                          <span className="text-text-muted truncate">{g.league} · {new Date(g.latest).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</span>
+                        </div>
+                      </div>
+                      <span className="shrink-0 text-xs px-2 py-1 rounded-full bg-accent-green/15 text-accent-green font-semibold">{g.picks.length} {g.picks.length === 1 ? 'filter' : 'filters'}</span>
+                      <span className={`shrink-0 text-text-muted transition-transform ${isOpen ? 'rotate-180' : ''}`}>▾</span>
+                    </button>
+                    {isOpen && (
+                      <ul className="bg-primary-dark/40 border-t border-glass-light">
+                        {liveMatch && (
+                          <li className="px-3 py-2">
+                            <button onClick={() => setOpen(liveMatch)} className="text-xs text-accent-cyan hover:underline">Live now: open statistics →</button>
+                          </li>
+                        )}
+                        {g.picks.map((p) => (
+                          <li key={p.id} className="px-3 py-2 flex items-center gap-3 border-t border-glass-light first:border-t-0">
+                            <div className="min-w-0 flex-1">
+                              <p className="text-xs font-semibold text-accent-cyan truncate">🎯 {p.filter_name}</p>
+                              <p className="text-[11px] text-text-muted tabular-nums">At {p.match_time}&apos;: {p.score_home}-{p.score_away}
+                                {p.final_score_home !== null && p.final_score_away !== null && <> · FT {p.final_score_home}-{p.final_score_away} (+{p.final_score_home + p.final_score_away - p.score_home - p.score_away} after)</>}
+                              </p>
+                            </div>
+                            <div className="flex gap-1 shrink-0">
+                              <button onClick={() => rate(p, true)} aria-label="Won" className={`p-2 rounded-lg border ${p.user_feedback === true ? 'bg-accent-green/20 border-accent-green/50 text-accent-green' : 'border-glass-medium text-text-muted hover:text-accent-green'}`}><ThumbsUp className="w-4 h-4" /></button>
+                              <button onClick={() => rate(p, false)} aria-label="Lost" className={`p-2 rounded-lg border ${p.user_feedback === false ? 'bg-accent-red/20 border-accent-red/50 text-accent-red' : 'border-glass-medium text-text-muted hover:text-accent-red'}`}><ThumbsDown className="w-4 h-4" /></button>
+                            </div>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           </div>
         )}
