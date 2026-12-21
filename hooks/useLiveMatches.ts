@@ -3,6 +3,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { LiveSnapshot, MatchRow } from '@/lib/match-types';
 
+/** fetch that gives up after `ms` (a hanging request on a phone must not block the page forever) */
+function fetchWithTimeout(url: string, init: RequestInit = {}, ms = 12000) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), ms);
+  return fetch(url, { ...init, signal: ctrl.signal }).finally(() => clearTimeout(timer));
+}
+
 const POLL_MS = 20_000;
 
 function fingerprint(m: MatchRow) {
@@ -37,7 +44,7 @@ export function useLiveMatches(enabled = true) {
     if (inflight.current) return;
     inflight.current = true;
     try {
-      const res = await fetch('/api/live', { cache: 'no-store' });
+      const res = await fetchWithTimeout('/api/live', { cache: 'no-store' });
       const json = await res.json().catch(() => ({}));
       if (!res.ok || !Array.isArray(json.matches)) throw new Error(`${json.error || 'Live data is not available right now.'} (HTTP ${res.status})`);
       const snapshot = json as LiveSnapshot;
@@ -99,11 +106,11 @@ export async function fetchFixtures(localDay: Date): Promise<MatchRow[]> {
   const end = new Date(start.getTime() + 86_400_000 - 1);
   const from = start.toISOString().slice(0, 10);
   const to = end.toISOString().slice(0, 10);
-  let res = await fetch(`/api/fixtures?from=${from}&to=${to}`).catch(() => null);
+  let res = await fetchWithTimeout(`/api/fixtures?from=${from}&to=${to}`).catch(() => null);
   if (!res || !res.ok) {
     // one retry after a short pause (provider hiccups are usually brief)
     await new Promise((r) => setTimeout(r, 2000));
-    res = await fetch(`/api/fixtures?from=${from}&to=${to}`);
+    res = await fetchWithTimeout(`/api/fixtures?from=${from}&to=${to}`);
   }
   const json = await res.json().catch(() => ({}));
   if (!res.ok || !Array.isArray(json.matches)) throw new Error(`${json.error || 'Fixtures are not available right now.'} (HTTP ${res.status})`);
