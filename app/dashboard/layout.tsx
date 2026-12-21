@@ -30,42 +30,42 @@ import { authHelpers } from '@/lib/supabase';
 
 const navigation = [
   {
-    name: 'Acasă',
+    name: 'Overview',
     href: '/dashboard',
     icon: Home,
   },
   {
-    name: 'Meciuri live',
+    name: 'Live',
     href: '/dashboard/live',
     icon: Activity,
   },
   {
-    name: 'Meciuri',
+    name: 'Upcoming',
     href: '/dashboard/matches',
     icon: BarChart3,
   },
   {
-    name: 'Istoric',
+    name: 'History',
     href: '/dashboard/history',
     icon: Clock,
   },
   {
-    name: 'Filtre',
+    name: 'Filters',
     href: '/dashboard/filters',
     icon: Filter,
   },
   {
-    name: 'Analitică',
+    name: 'Analytics',
     href: '/dashboard/analytics',
     icon: TrendingUp,
   },
   {
-    name: 'Notificări',
+    name: 'Alerts',
     href: '/dashboard/notifications',
     icon: Bell,
   },
   {
-    name: 'Bibliotecă',
+    name: 'Library',
     href: '/dashboard/library',
     icon: BookOpen,
   },
@@ -141,7 +141,7 @@ export default function DashboardLayout({
                   className="group flex gap-x-3 rounded-md p-3 text-sm leading-6 font-semibold text-text-secondary hover:text-text-primary hover:bg-glass-light transition-all"
                 >
                   <Settings className="h-5 w-5 shrink-0" />
-                  Setări
+                  Settings
                 </Link>
                 
                 <button
@@ -149,7 +149,7 @@ export default function DashboardLayout({
                   className="w-full group flex gap-x-3 rounded-md p-3 text-sm leading-6 font-semibold text-accent-red hover:bg-accent-red/10 transition-all"
                 >
                   <LogOut className="h-5 w-5 shrink-0" />
-                  Deconectare
+                  Sign out
                 </button>
               </li>
             </ul>
@@ -234,7 +234,7 @@ export default function DashboardLayout({
                     className="-mx-3 flex gap-x-3 rounded-lg px-3 py-2.5 text-base font-semibold leading-7 text-text-secondary hover:bg-glass-light"
                   >
                     <Settings className="h-6 w-6 shrink-0" />
-                    Setări
+                    Settings
                   </Link>
                 </div>
               </div>

@@ -1,777 +1,184 @@
 'use client';
 
-// ============================================
-// R$Q - FILTERS PAGE (VERSIUNE COMPLETĂ)
-// ============================================
-// TOATE funcțiile CRUD implementate complet
-
-import { useState, useEffect, useCallback } from 'react';
-import { AnimatePresence } from 'framer-motion';
+import { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { motion } from 'framer-motion';
-import { 
-  Plus, 
-  Edit, 
-  Trash2, 
-  ToggleLeft, 
-  ToggleRight,
-  Filter as FilterIcon,
-  Bell,
-  BellOff,
-  MessageCircle,
-  Send,
-} from 'lucide-react';
+import { AlertTriangle, Bell, Copy, Edit3, Library, Plus, Power, Search, Send, Trash2 } from 'lucide-react';
 import AuthWrapper from '@/components/AuthWrapper';
-import { authHelpers, dbHelpers } from '@/lib/supabase';
-import type { Filter } from '@/lib/supabase';
+import { authHelpers, dbHelpers, type Filter } from '@/lib/supabase';
+import { describeConditions, normalizeConditions } from '@/lib/filters/normalize';
 
-// ============================================
-// COMPONENTA PRINCIPALĂ
-// ============================================
+type Sort = 'rate' | 'picks' | 'name' | 'recent';
+
+const stable = (o: unknown): string =>
+  o && typeof o === 'object' && !Array.isArray(o)
+    ? `{${Object.keys(o as object).sort().map((k) => `${k}:${stable((o as any)[k])}`).join(',')}}`
+    : JSON.stringify(o);
 
 export default function FiltersPage() {
   const router = useRouter();
-  
-  // ============================================
-  // STATE
-  // ============================================
-  
   const [filters, setFilters] = useState<Filter[]>([]);
-  const [openFilterId, setOpenFilterId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [updatingNotifications, setUpdatingNotifications] = useState<string[]>([]);
-  const [updatingTelegram, setUpdatingTelegram] = useState<string[]>([]);
-  const [lastApiDebug, setLastApiDebug] = useState<any>(null);
-  // Multi-select state for mobile bulk actions
-  const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  
-  // ============================================
-  // LOAD FILTERS
-  // ============================================
-  
-  const loadFilters = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const currentUser = authHelpers.getCurrentUser();
-      if (!currentUser) {
-        router.push('/login');
-        return;
-      }
-      console.log('🔍 Loading filters for user:', currentUser.id);
-
-      // Add cache-busting timestamp to ensure fresh data
-      const timestamp = Date.now();
-      const userFilters = await dbHelpers.getUserFilters(currentUser.id);
-
-      console.log(`✅ Loaded ${userFilters.length} filters at ${timestamp}`);
-      console.log('📋 Filter IDs in UI:', userFilters.map(f => `${f.id.substring(0, 8)}... (${f.name})`));
-      
-      // Log if count decreased
-      if (filters.length > userFilters.length) {
-        console.log(`✅ Filter count decreased from ${filters.length} to ${userFilters.length}`);
-      };
-
-      setFilters(userFilters);
-      // pick up any diagnostic info written to window by dbHelpers
-      if (typeof window !== 'undefined' && (window as any).__lastFiltersApi) {
-        setLastApiDebug((window as any).__lastFiltersApi);
-      } else {
-        setLastApiDebug(null);
-      }
-    } catch (err) {
-      console.error('❌ Error loading filters:', err);
-      setError('Error loading filters');
-    } finally {
-      setLoading(false);
-    }
-  }, [router, filters.length]);
+  const [query, setQuery] = useState('');
+  const [sort, setSort] = useState<Sort>('rate');
+  const [show, setShow] = useState<'all' | 'active' | 'problems' | 'duplicates'>('all');
 
   useEffect(() => {
-    loadFilters();
-  }, [loadFilters]);
-  
-  // ============================================
-  // HANDLERS - VERSIUNE COMPLETĂ
-  // ============================================
-  
-  /**
-   * Toggle filter notifications
-   */
-  const handleToggleNotifications = async (filterId: string, currentStatus: boolean) => {
-    console.log('🔔 Toggling notifications (optimistic):', filterId, 'from', currentStatus, 'to', !currentStatus);
+    const user = authHelpers.getCurrentUser();
+    if (!user) return router.push('/login');
+    dbHelpers.getUserFilters(user.id).then((f) => { setFilters(f); setLoading(false); });
+  }, [router]);
 
-    const currentUser = authHelpers.getCurrentUser();
-    if (!currentUser) {
-      alert('Please log in');
-      return;
+  // analysis per filter: canonical conditions, problems and duplicates
+  const info = useMemo(() => {
+    const map = new Map<string, { summary: string[]; problems: string[]; key: string; dupOf: string[] }>();
+    const byKey = new Map<string, Filter[]>();
+    for (const f of filters) {
+      const n = normalizeConditions(f.conditions as any);
+      const key = stable(n.conditions);
+      byKey.set(key, [...(byKey.get(key) ?? []), f]);
+      map.set(f.id, { summary: describeConditions(f.conditions as any), problems: n.problems, key, dupOf: [] });
     }
+    byKey.forEach((list) => {
+      if (list.length < 2) return;
+      for (const f of list) map.get(f.id)!.dupOf = list.filter((x) => x.id !== f.id).map((x) => x.name);
+    });
+    return map;
+  }, [filters]);
 
-    // Optimistic UI update
-    setUpdatingNotifications(prev => [...prev, filterId]);
-    setFilters(prev => prev.map(f => f.id === filterId ? { ...f, notification_enabled: !currentStatus } : f));
+  const visible = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    let rows = filters.filter((f) => !q || `${f.name} ${f.description ?? ''}`.toLowerCase().includes(q));
+    if (show === 'active') rows = rows.filter((f) => f.is_active);
+    if (show === 'problems') rows = rows.filter((f) => info.get(f.id)!.problems.length);
+    if (show === 'duplicates') rows = rows.filter((f) => info.get(f.id)!.dupOf.length);
+    return [...rows].sort((a, b) => {
+      if (sort === 'rate') return (b.success_rate ?? -1) - (a.success_rate ?? -1);
+      if (sort === 'picks') return (b.trigger_count ?? 0) - (a.trigger_count ?? 0);
+      if (sort === 'recent') return (b.last_triggered ?? '').localeCompare(a.last_triggered ?? '');
+      return a.name.localeCompare(b.name);
+    });
+  }, [filters, query, sort, show, info]);
 
-    try {
-      const response = await fetch('/api/filters/update', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          user_id: currentUser.id,
-          filterId: filterId,
-          updates: { notification_enabled: !currentStatus },
-        }),
-      });
-
-      const data = await response.json();
-      if (!response.ok || data.error) {
-        console.error('❌ Toggle notifications failed:', data.error || response.statusText);
-        // Revert optimistic update
-        setFilters(prev => prev.map(f => f.id === filterId ? { ...f, notification_enabled: currentStatus } : f));
-        alert(`Error: ${data.error || 'Failed to update notifications'}`);
-        return;
-      }
-
-      // Ensure fresh data
-      await loadFilters();
-    } catch (err) {
-      console.error('❌ Exception in handleToggleNotifications:', err);
-      // Revert optimistic update
-      setFilters(prev => prev.map(f => f.id === filterId ? { ...f, notification_enabled: currentStatus } : f));
-      alert('Error updating notifications');
-    } finally {
-      setUpdatingNotifications(prev => prev.filter(id => id !== filterId));
+  const patch = async (f: Filter, updates: Partial<Filter>) => {
+    setFilters((old) => old.map((x) => (x.id === f.id ? { ...x, ...updates } : x)));
+    const { error } = await dbHelpers.updateFilter(f.id, updates);
+    if (error) {
+      setFilters((old) => old.map((x) => (x.id === f.id ? f : x)));
+      alert('Could not update the filter.');
     }
   };
 
-  /**
-   * Toggle filter Telegram notifications
-   */
-  const handleToggleTelegram = async (filterId: string, currentStatus: boolean) => {
-    console.log('📨 Toggling Telegram (optimistic):', filterId, 'from', currentStatus, 'to', !currentStatus);
-
-    const currentUser = authHelpers.getCurrentUser();
-    if (!currentUser) {
-      alert('Please log in');
-      return;
-    }
-
-    // Optimistic UI update
-    setUpdatingTelegram(prev => [...prev, filterId]);
-    setFilters(prev => prev.map(f => f.id === filterId ? { ...f, telegram_enabled: !currentStatus } : f));
-
-    try {
-      const response = await fetch('/api/filters/update', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          user_id: currentUser.id,
-          filterId: filterId,
-          updates: { telegram_enabled: !currentStatus },
-        }),
-      });
-
-      const data = await response.json();
-      if (!response.ok || data.error) {
-        console.error('❌ Toggle Telegram failed:', data.error || response.statusText);
-        setFilters(prev => prev.map(f => f.id === filterId ? { ...f, telegram_enabled: currentStatus } : f));
-        alert(`Error: ${data.error || 'Failed to update Telegram notifications'}`);
-        return;
-      }
-
-      await loadFilters();
-    } catch (err) {
-      console.error('❌ Exception in handleToggleTelegram:', err);
-      setFilters(prev => prev.map(f => f.id === filterId ? { ...f, telegram_enabled: currentStatus } : f));
-      alert('Error updating Telegram notifications');
-    } finally {
-      setUpdatingTelegram(prev => prev.filter(id => id !== filterId));
-    }
+  const remove = async (f: Filter) => {
+    if (!confirm(`Delete "${f.name}"? Its pick history is kept.`)) return;
+    const { error } = await dbHelpers.deleteFilter(f.id);
+    if (error) return alert('Could not delete the filter.');
+    setFilters((old) => old.filter((x) => x.id !== f.id));
   };
 
-  /**
-   * Toggle filter active/inactive - IMPLEMENTARE COMPLETĂ
-   */
-  const handleToggleActive = async (filterId: string, currentStatus: boolean) => {
-    console.log('🔄 Toggling filter:', filterId, 'from', currentStatus, 'to', !currentStatus);
-    
-    try {
-      // Apelăm funcția din supabase.ts
-      const { data, error } = await dbHelpers.toggleFilterActive(filterId, currentStatus);
-      
-      if (error) {
-        console.error('❌ Toggle error:', error);
-        alert(`Error: ${error}`);
-        return;
-      }
-      
-      console.log('✅ Filter toggled successfully:', data);
-      
-      // Reload filters to reflect the change
-      await loadFilters();
-      
-    } catch (err) {
-      console.error('❌ Exception in handleToggleActive:', err);
-      alert('Error changing status');
-    }
-  };
-  
-  /**
-   * Delete filter - FIXED: Remove from state immediately + reload
-   */
-  const handleDelete = async (filterId: string, filterName: string) => {
-    // Confirmare
-    const confirmed = confirm(`Delete filter "${filterName}"?\n\n• The filter will be permanently removed from your list\n• Your triggered match history is preserved\n• Templates and library filters are not affected`);
-    if (!confirmed) {
-      console.log('❌ Delete cancelled by user');
-      return;
-    }
-
-    console.log('🗑️ Deleting filter:', filterId, filterName);
-    console.log('📊 Total filters before delete:', filters.length);
-
-    try {
-      // Optimistic update: remove from UI immediately
-      setFilters(prevFilters => prevFilters.filter(f => f.id !== filterId));
-
-      // Call API to delete from database
-      const { error } = await dbHelpers.deleteFilter(filterId);
-
-      if (error) {
-        console.error('❌ Delete error:', error);
-
-        // Check if filter doesn't exist in database
-        if (error.includes('not found') || error.includes('404')) {
-          alert(`⚠️ Filter "${filterName}" was not found in the database.\n\nThis may be stale data. Refreshing your filter list...`);
-          // Don't restore - it doesn't exist anyway, just refresh
-          await loadFilters();
-          return;
-        }
-
-        alert(`Error deleting filter: ${error}`);
-        // Reload to restore the filter if delete failed
-        await loadFilters();
-        return;
-      }
-
-      console.log('✅ Filter deleted successfully from database');
-      alert(`✅ Filter "${filterName}" deleted successfully!`);
-
-      // Wait longer to ensure DB write is fully propagated
-      // Increased from 500ms to 1000ms (1 second) to handle replication delays
-      console.log('⏳ Waiting for database propagation...');
-      await new Promise(resolve => setTimeout(resolve, 1000));
-
-      // Hard refresh to bust any caches and reload filters
-      console.log('🔄 Refreshing page to reload filters...');
-      router.refresh();
-      
-      // Also reload filters explicitly
-      await loadFilters();
-
-    } catch (err) {
-      console.error('❌ Exception in handleDelete:', err);
-      alert(`Error deleting filter: ${err}`);
-      // Reload to restore correct state
-      await loadFilters();
-    }
-  };
-  
-  /**
-   * Navigate to create new filter
-   */
-  const handleCreateNew = () => {
-    console.log('➕ Navigating to create new filter');
-    router.push('/dashboard/filters/new');
-  };
-  
-  /**
-   * Navigate to edit filter
-   */
-  const handleEdit = (filterId: string) => {
-    console.log('✏️ Navigating to edit filter:', filterId);
-    router.push(`/dashboard/filters/${filterId}`);
-  };
-  
-  // ============================================
-  // RENDER HELPERS
-  // ============================================
-  
-  /**
-  * Return the number of conditions in a filter
-   */
-  const getConditionsCount = (filter: Filter): number => {
-    return Object.keys(filter.conditions).length;
-  };
-  
-  /**
-  * Return a text preview of conditions
-   */
-  const getConditionsPreview = (filter: Filter): string => {
-    const conditions = filter.conditions;
-    const preview: string[] = [];
-    
-    // Corners
-      if (conditions.corners) {
-      const c = conditions.corners;
-      if (c.min) preview.push(`Corners >${c.min}`);
-    }
-    
-    // Shots
-    if (conditions.shots_on_target?.min) {
-      preview.push(`Shots >${conditions.shots_on_target.min}`);
-    }
-    
-    // Cards
-    if (conditions.yellow_cards?.min) {
-      preview.push(`Yellow cards >${conditions.yellow_cards.min}`);
-    }
-    
-    // Minute
-    if (conditions.match_time) {
-      const t = conditions.match_time;
-      preview.push(`${t.min || 0}'-${t.max || 90}'`);
-    }
-    
-    return preview.slice(0, 3).join(' • ') + (preview.length > 3 ? '...' : '');
+  const duplicate = async (f: Filter) => {
+    const user = authHelpers.getCurrentUser();
+    if (!user) return;
+    const { data } = await dbHelpers.createFilter({
+      user_id: user.id,
+      name: `${f.name} (copy)`,
+      description: f.description,
+      conditions: normalizeConditions(f.conditions as any).conditions as any,
+      is_active: false,
+      notification_enabled: f.notification_enabled,
+      telegram_enabled: false,
+      trigger_count: 0,
+    });
+    if (data) router.push(`/dashboard/filters/${data.id}`);
   };
 
-  // ===== Multi-select handlers =====
-  const toggleSelect = (filterId: string) => {
-    setSelectedIds(prev => prev.includes(filterId) ? prev.filter(id => id !== filterId) : [...prev, filterId]);
+  const counts = {
+    active: filters.filter((f) => f.is_active).length,
+    telegram: filters.filter((f) => f.is_active && f.telegram_enabled).length,
+    problems: filters.filter((f) => info.get(f.id)?.problems.length).length,
+    duplicates: filters.filter((f) => info.get(f.id)?.dupOf.length).length,
   };
 
-  const clearSelection = () => setSelectedIds([]);
-
-  const handleBulkToggleActive = async (activate: boolean) => {
-    if (selectedIds.length === 0) return;
-    const confirmMsg = activate ? 'Activate selected filters?' : 'Deactivate selected filters?';
-    if (!confirm(confirmMsg)) return;
-
-    try {
-      // Parallelize toggles
-      await Promise.all(selectedIds.map(id => dbHelpers.toggleFilterActive(id, !activate === false ? false : true)));
-      await loadFilters();
-      clearSelection();
-      alert('Bulk update completed');
-    } catch (err) {
-      console.error('Bulk toggle error:', err);
-      alert('Error performing bulk update');
-      await loadFilters();
-      clearSelection();
-    }
-  };
-
-  const handleBulkDelete = async () => {
-    if (selectedIds.length === 0) return;
-    const confirmed = confirm(`Are you sure you want to delete ${selectedIds.length} filters? This cannot be undone.`);
-    if (!confirmed) return;
-
-    try {
-      // Optimistic UI removal
-      setFilters(prev => prev.filter(f => !selectedIds.includes(f.id)));
-      await Promise.all(selectedIds.map(id => dbHelpers.deleteFilter(id)));
-      await loadFilters();
-      clearSelection();
-      alert('Selected filters deleted');
-    } catch (err) {
-      console.error('Bulk delete error:', err);
-      alert('Error deleting filters');
-      await loadFilters();
-      clearSelection();
-    }
-  };
-  
-  // ============================================
-  // RENDER
-  // ============================================
-  
   return (
     <AuthWrapper>
-      <div className="min-h-screen p-6">
-        <div className="max-w-6xl mx-auto space-y-6">
-          
-          {/* ========== HEADER ========== */}
-          <div className="flex items-center justify-between">
-            <div>
-              <h1 className="text-3xl font-display font-bold gradient-text mb-2">
-                🎯 My Filters
-              </h1>
-              <p className="text-text-secondary">
-                Create and manage custom filters for matches
-              </p>
-            </div>
-
-            {/* Header actions moved to the quick toolbar below for better spacing */}
-            <div />
+      <div className="px-3 sm:px-6 py-4 max-w-6xl mx-auto space-y-4">
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <h1 className="text-2xl font-display font-bold">My filters</h1>
+            <p className="text-xs text-text-muted">{filters.length} filters · {counts.active} active · {counts.telegram} sending to Telegram</p>
           </div>
-          
-          {/* ========== STATS ========== */}
-          <div className="glass-card p-4 sm:p-6">
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
-              <div className="text-center">
-                <div className="stat-label text-xs sm:text-sm">Total</div>
-                <div className="stat-value text-xl sm:text-2xl">{filters.length}</div>
-              </div>
-              <div className="text-center">
-                <div className="stat-label text-xs sm:text-sm">Active</div>
-                <div className="stat-value text-accent-green text-xl sm:text-2xl">
-                  {filters.filter(f => f.is_active).length}
-                </div>
-              </div>
-              <div className="text-center">
-                <div className="stat-label text-xs sm:text-sm">Browser Push</div>
-                <div className="stat-value text-accent-cyan text-xl sm:text-2xl">
-                  {filters.filter(f => f.notification_enabled).length}
-                </div>
-              </div>
-              <div className="text-center">
-                <div className="stat-label text-xs sm:text-sm">Telegram</div>
-                <div className="stat-value text-accent-blue text-xl sm:text-2xl">
-                  {filters.filter(f => f.telegram_enabled).length}
-                </div>
-              </div>
-            </div>
+          <div className="flex gap-2">
+            <Link href="/dashboard/filters/templates" className="btn-secondary !py-2 !px-3 flex items-center gap-1.5 text-sm"><Library className="w-4 h-4" /><span className="hidden sm:inline">Templates</span></Link>
+            <Link href="/dashboard/filters/new" className="btn-primary !py-2 !px-3 flex items-center gap-1.5 text-sm"><Plus className="w-4 h-4" />New</Link>
           </div>
-          
-          {/* ========== LOADING ========== */}
-          {loading && (
-            <div className="glass-card p-12 text-center">
-              <div className="w-16 h-16 rounded-full border-4 border-accent-cyan border-t-transparent animate-spin mx-auto mb-4" />
-              <p className="text-text-secondary">Loading filters...</p>
-            </div>
-          )}
-          
-          {/* ========== ERROR ========== */}
-          {error && (
-            <div className="glass-card p-6 border-l-4 border-accent-red">
-              <h3 className="text-accent-red font-semibold mb-2">❌ Error</h3>
-              <p className="text-text-secondary text-sm">{error}</p>
-            </div>
-          )}
-
-          {/* ========== ACTIONS TOOLBAR ========== */}
-          {!loading && !error && (
-            <motion.div
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              className="glass-card p-4 border border-glass-medium"
-            >
-              {selectedIds.length > 0 ? (
-                <div className="max-w-4xl mx-auto space-y-3">
-                  <div className="flex items-center justify-between">
-                    <div className="text-sm font-semibold text-accent-cyan">
-                      {selectedIds.length} filter{selectedIds.length !== 1 ? 's' : ''} selected
-                    </div>
-                    <button
-                      onClick={clearSelection}
-                      className="text-xs text-text-muted hover:text-text-secondary transition-colors"
-                    >
-                      Clear Selection
-                    </button>
-                  </div>
-                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
-                    <button
-                      onClick={() => handleBulkToggleActive(true)}
-                      className="flex-1 text-center px-4 py-3 rounded-md border border-accent-green bg-accent-green/10 text-accent-green hover:bg-accent-green/15 transition-colors text-sm font-semibold"
-                      title={`Activate ${selectedIds.length} filter${selectedIds.length !== 1 ? 's' : ''}`}
-                    >
-                      ✓ Activate Selected
-                    </button>
-                    <button
-                      onClick={() => handleBulkToggleActive(false)}
-                      className="flex-1 text-center px-4 py-3 rounded-md border border-accent-yellow bg-accent-yellow/10 text-accent-yellow hover:bg-accent-yellow/15 transition-colors text-sm font-semibold"
-                      title={`Deactivate ${selectedIds.length} filter${selectedIds.length !== 1 ? 's' : ''}`}
-                    >
-                      ⊘ Deactivate Selected
-                    </button>
-                    <button
-                      onClick={handleBulkDelete}
-                      className="flex-1 text-center px-4 py-3 rounded-md border border-accent-red bg-accent-red/10 text-accent-red hover:bg-accent-red/15 transition-colors text-sm font-semibold"
-                      title={`Delete ${selectedIds.length} filter${selectedIds.length !== 1 ? 's' : ''}`}
-                    >
-                      <Trash2 className="w-4 h-4 inline mr-2" />
-                      Delete Selected
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <div className="max-w-4xl mx-auto flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
-                  <button
-                    onClick={handleCreateNew}
-                    className="flex-1 text-center px-4 py-3 rounded-md border border-accent-cyan bg-accent-cyan/10 text-accent-cyan hover:bg-accent-cyan/15 transition-colors"
-                    title="Create a new filter"
-                  >
-                    <Plus className="w-4 h-4 inline mr-2" />
-                    Create Filter
-                  </button>
-
-                  <button
-                    onClick={() => router.push('/dashboard/filters/new?mode=super')}
-                    className="flex-1 text-center px-4 py-3 rounded-md border border-glass-medium hover:bg-glass-light transition-colors"
-                    title="Create a super filter by combining existing filters"
-                  >
-                    <span className="inline mr-2">🔗</span>
-                    Super Filter
-                  </button>
-
-                  <button
-                    onClick={() => router.push('/dashboard/filters/templates')}
-                    className="flex-1 text-center px-4 py-3 rounded-md border border-glass-medium hover:bg-glass-light transition-colors"
-                    title="Browse predefined templates"
-                  >
-                    <span className="inline mr-2">📚</span>
-                    Templates
-                  </button>
-                </div>
-              )}
-            </motion.div>
-          )}
-          
-          {/* ========== FILTERS LIST ========== */}
-          {!loading && !error && filters.length > 0 && (
-            <div className="space-y-4">
-              {filters.map((filter, index) => {
-                const isOpen = openFilterId === filter.id;
-                return (
-                  <motion.div
-                    key={filter.id}
-                    initial={{ opacity: 0, y: 20 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ delay: index * 0.03 }}
-                    className={`glass-card-hover p-0 border-l-4 ${filter.is_active ? 'border-accent-green' : 'border-glass-medium'}`}
-                  >
-                    <div className="p-4 sm:p-6">
-                      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
-                        <div className="flex items-start gap-3">
-                          <input
-                            type="checkbox"
-                            className="mt-1 w-4 h-4 text-accent-cyan"
-                            checked={selectedIds.includes(filter.id)}
-                            onChange={() => toggleSelect(filter.id)}
-                            aria-label={`Select filter ${filter.name}`}
-                          />
-                          {/* eslint-disable-next-line jsx-a11y/aria-role, jsx-a11y/aria-proptypes */}
-                          {isOpen ? (
-                            <div className="flex-1 min-w-0 flex items-center gap-3 cursor-pointer" onClick={() => setOpenFilterId(isOpen ? null : filter.id)} role="button" tabIndex={0} aria-expanded="true">
-                              <div className="flex flex-wrap items-center gap-3 mb-2">
-                                <h3 className="text-lg sm:text-xl font-display font-semibold break-words">
-                                  {filter.name}
-                                </h3>
-                                {filter.is_active && (
-                                  <span className="px-2 py-0.5 rounded-full bg-accent-green/10 text-accent-green text-xs font-semibold whitespace-nowrap">
-                                    ACTIVE
-                                  </span>
-                                )}
-                                {filter.notification_enabled && (
-                                  <span className="px-2 py-0.5 rounded-full bg-accent-cyan/10 text-accent-cyan text-xs flex items-center gap-1 whitespace-nowrap">
-                                    <Bell className="w-3 h-3" />
-                                    Push
-                                  </span>
-                                )}
-                                {filter.telegram_enabled && (
-                                  <span className="px-2 py-0.5 rounded-full bg-accent-blue/10 text-accent-blue text-xs flex items-center gap-1 whitespace-nowrap">
-                                    <Send className="w-3 h-3" />
-                                    Telegram
-                                  </span>
-                                )}
-                                {!filter.notification_enabled && !filter.telegram_enabled && (
-                                  <span className="px-2 py-0.5 rounded-full bg-glass-medium text-text-muted text-xs flex items-center gap-1 whitespace-nowrap">
-                                    <BellOff className="w-3 h-3" />
-                                    No alerts
-                                  </span>
-                                )}
-                              </div>
-                              <div className="flex items-center gap-2 text-xs sm:text-sm flex-wrap">
-                                <FilterIcon className="w-4 h-4 text-accent-cyan flex-shrink-0" />
-                                <span className="text-text-muted">
-                                  {getConditionsCount(filter)} conditions: {getConditionsPreview(filter)}
-                                </span>
-                              </div>
-                            </div>
-                          ) : (
-                            <div className="flex-1 min-w-0 flex items-center gap-3 cursor-pointer" onClick={() => setOpenFilterId(isOpen ? null : filter.id)} role="button" tabIndex={0} aria-expanded="false">
-                              <div className="flex flex-wrap items-center gap-3 mb-2">
-                                <h3 className="text-lg sm:text-xl font-display font-semibold break-words">
-                                  {filter.name}
-                                </h3>
-                                {filter.is_active && (
-                                  <span className="px-2 py-0.5 rounded-full bg-accent-green/10 text-accent-green text-xs font-semibold whitespace-nowrap">
-                                    ACTIVE
-                                  </span>
-                                )}
-                                {filter.notification_enabled && (
-                                  <span className="px-2 py-0.5 rounded-full bg-accent-cyan/10 text-accent-cyan text-xs flex items-center gap-1 whitespace-nowrap">
-                                    <Bell className="w-3 h-3" />
-                                    Push
-                                  </span>
-                                )}
-                                {filter.telegram_enabled && (
-                                  <span className="px-2 py-0.5 rounded-full bg-accent-blue/10 text-accent-blue text-xs flex items-center gap-1 whitespace-nowrap">
-                                    <Send className="w-3 h-3" />
-                                    Telegram
-                                  </span>
-                                )}
-                                {!filter.notification_enabled && !filter.telegram_enabled && (
-                                  <span className="px-2 py-0.5 rounded-full bg-glass-medium text-text-muted text-xs flex items-center gap-1 whitespace-nowrap">
-                                    <BellOff className="w-3 h-3" />
-                                    No alerts
-                                  </span>
-                                )}
-                              </div>
-                              <div className="flex items-center gap-2 text-xs sm:text-sm flex-wrap">
-                                <FilterIcon className="w-4 h-4 text-accent-cyan flex-shrink-0" />
-                                <span className="text-text-muted">
-                                  {getConditionsCount(filter)} conditions: {getConditionsPreview(filter)}
-                                </span>
-                              </div>
-                            </div>
-                          )}
-                        </div>
-
-                        <div className="flex items-center gap-2 flex-shrink-0 ml-auto sm:ml-0">
-                          <button
-                            onClick={() => handleToggleNotifications(filter.id, filter.notification_enabled)}
-                            className="p-2 rounded-xl hover:bg-glass-light transition-all flex-shrink-0"
-                            title={filter.notification_enabled ? 'Disable browser push notifications' : 'Enable browser push notifications'}
-                            disabled={updatingNotifications.includes(filter.id)}
-                          >
-                            {updatingNotifications.includes(filter.id) ? (
-                              <div className="w-4 h-4 rounded-full border-2 border-current border-t-transparent animate-spin" />
-                            ) : (
-                              <Bell className={`w-5 h-5 ${filter.notification_enabled ? 'text-accent-cyan' : 'text-text-muted'}`} />
-                            )}
-                          </button>
-
-                          <button
-                            onClick={() => handleToggleTelegram(filter.id, filter.telegram_enabled)}
-                            className="p-2 rounded-xl hover:bg-glass-light transition-all flex-shrink-0"
-                            title={filter.telegram_enabled ? 'Disable Telegram notifications' : 'Enable Telegram notifications'}
-                            disabled={updatingTelegram.includes(filter.id)}
-                          >
-                            {updatingTelegram.includes(filter.id) ? (
-                              <div className="w-4 h-4 rounded-full border-2 border-current border-t-transparent animate-spin" />
-                            ) : (
-                              <Send className={`w-5 h-5 ${filter.telegram_enabled ? 'text-accent-blue' : 'text-text-muted'}`} />
-                            )}
-                          </button>
-
-                          <button
-                            onClick={() => handleToggleActive(filter.id, filter.is_active)}
-                            className="p-2 rounded-xl hover:bg-glass-light transition-all flex-shrink-0"
-                            title={filter.is_active ? 'Disable' : 'Enable'}
-                          >
-                            {filter.is_active ? (
-                              <ToggleRight className="w-5 h-5 text-accent-green" />
-                            ) : (
-                              <ToggleLeft className="w-5 h-5 text-text-muted" />
-                            )}
-                          </button>
-
-                          <button
-                            onClick={() => handleEdit(filter.id)}
-                            className="p-2 rounded-xl hover:bg-glass-light transition-all flex-shrink-0"
-                            title="Edit"
-                          >
-                            <Edit className="w-5 h-5 text-accent-cyan" />
-                          </button>
-
-                          <button
-                            onClick={() => handleDelete(filter.id, filter.name)}
-                            className="p-2 rounded-xl hover:bg-accent-red/10 text-text-secondary hover:text-accent-red transition-all flex-shrink-0"
-                            title="Delete"
-                          >
-                            <Trash2 className="w-5 h-5" />
-                          </button>
-                        </div>
-                      </div>
-
-                      <AnimatePresence>
-                        {isOpen && (
-                          <motion.div
-                            initial={{ opacity: 0, y: 6 }}
-                            animate={{ opacity: 1, y: 0 }}
-                            exit={{ opacity: 0, y: -6 }}
-                            className="mt-4 pt-4 border-t border-glass-medium"
-                          >
-                            {filter.description && (
-                              <p className="text-text-secondary text-sm mb-3">{filter.description}</p>
-                            )}
-
-                            <div className="grid grid-cols-3 gap-4">
-                              <div>
-                                <p className="text-xs text-text-muted mb-1">Triggers</p>
-                                <p className="text-lg font-semibold">{filter.trigger_count || 0}</p>
-                              </div>
-                              <div>
-                                <p className="text-xs text-text-muted mb-1">Success Rate</p>
-                                <p className="text-lg font-semibold text-accent-green">
-                                  {filter.success_rate ? `${filter.success_rate.toFixed(1)}%` : '-'}
-                                </p>
-                              </div>
-                              <div>
-                                <p className="text-xs text-text-muted mb-1">Last triggered</p>
-                                <p className="text-sm">
-                                  {filter.last_triggered ? new Date(filter.last_triggered).toLocaleDateString() : 'Never'}
-                                </p>
-                              </div>
-                            </div>
-                          </motion.div>
-                        )}
-                      </AnimatePresence>
-                    </div>
-                  </motion.div>
-                );
-              })}
-            </div>
-          )}
-          
-          {/* ========== EMPTY STATE ========== */}
-          {!loading && !error && filters.length === 0 && (
-            <div className="glass-card p-12 text-center">
-              <FilterIcon className="w-16 h-16 text-text-muted mx-auto mb-4" />
-              <h3 className="text-xl font-display font-semibold mb-2">
-                You have no filters yet
-              </h3>
-              <p className="text-text-secondary mb-6">
-                Create your first filter to receive notifications when interesting matches appear!
-              </p>
-              <button onClick={handleCreateNew} className="btn-primary">
-                <Plus className="w-5 h-5 inline mr-2" />
-                Create first filter
-              </button>
-            </div>
-          )}
-          
-          {/* ========== INFO ========== */}
-          <div className="glass-card p-4 text-sm">
-            <h4 className="font-semibold text-accent-cyan mb-2">
-              💡 How do filters work?
-            </h4>
-            <ul className="space-y-1 text-text-muted">
-              <li>• Create filters with custom conditions (corners, shots, cards, etc.)</li>
-              <li>• The app scans live matches every 45 seconds</li>
-              <li>• <Bell className="w-3 h-3 inline text-accent-cyan" /> Push and <Send className="w-3 h-3 inline text-accent-blue" /> Telegram can be toggled independently per filter</li>
-              <li>• If both Push &amp; Telegram are off → no messages will be sent for that filter</li>
-              <li>• Deleting a filter removes it from your list — history data &amp; templates are preserved</li>
-              <li>• Success rate is calculated automatically from history</li>
-            </ul>
-          </div>
-
-          {/* ========== MOBILE BULK ACTIONS TOOLBAR ========== */}
-          {selectedIds.length > 0 && (
-            <div className="fixed bottom-3 left-3 right-3 z-50 md:hidden">
-              <div className="flex items-center gap-2 bg-white/90 backdrop-blur-sm p-2 rounded-lg shadow-lg border border-glass-medium">
-                <div className="flex-1 text-sm text-text-muted">{selectedIds.length} selected</div>
-                <button onClick={() => handleBulkToggleActive(true)} className="px-3 py-2 rounded bg-accent-green text-white text-sm">Activate</button>
-                <button onClick={() => handleBulkToggleActive(false)} className="px-3 py-2 rounded bg-glass-medium text-sm">Deactivate</button>
-                <button onClick={handleBulkDelete} className="px-3 py-2 rounded bg-accent-red text-white text-sm">Delete</button>
-                <button onClick={clearSelection} className="px-2 py-2 rounded bg-transparent text-sm text-text-muted">Clear</button>
-              </div>
-            </div>
-          )}
-          
         </div>
+
+        <div className="glass-card !p-2 space-y-2">
+          <div className="flex flex-wrap gap-2">
+            <label className="relative flex-1 min-w-[10rem]">
+              <Search className="w-4 h-4 absolute left-2.5 top-1/2 -translate-y-1/2 text-text-muted" />
+              <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search filters" className="input-field !py-2 !pl-8 text-sm" />
+            </label>
+            <select value={sort} onChange={(e) => setSort(e.target.value as Sort)} className="input-field !py-2 !w-auto text-sm" aria-label="Sort">
+              <option value="rate">Best win rate</option>
+              <option value="picks">Most picks</option>
+              <option value="recent">Last pick</option>
+              <option value="name">Name</option>
+            </select>
+          </div>
+          <div className="flex gap-1.5 overflow-x-auto no-scrollbar">
+            {([['all', `All (${filters.length})`], ['active', `Active (${counts.active})`], ['problems', `Need fixing (${counts.problems})`], ['duplicates', `Duplicates (${counts.duplicates})`]] as const).map(([id, label]) => (
+              <button key={id} onClick={() => setShow(id)} className={`chip ${show === id ? 'chip-on' : ''}`}>{label}</button>
+            ))}
+          </div>
+        </div>
+
+        {loading ? (
+          <div className="space-y-2">{Array.from({ length: 6 }, (_, i) => <div key={i} className="skeleton h-20" />)}</div>
+        ) : visible.length === 0 ? (
+          <div className="glass-card p-10 text-center text-text-secondary">
+            {filters.length === 0 ? (
+              <>No filters yet. <Link href="/dashboard/filters/new" className="text-accent-cyan underline">Create one</Link> or start from a <Link href="/dashboard/filters/templates" className="text-accent-cyan underline">template</Link>.</>
+            ) : 'No filters match.'}
+          </div>
+        ) : (
+          <ul className="space-y-2">
+            {visible.map((f) => {
+              const i = info.get(f.id)!;
+              const rate = f.success_rate;
+              return (
+                <li key={f.id} className={`glass-card !p-3 ${f.is_active ? '' : 'opacity-60'}`}>
+                  <div className="flex items-start gap-3">
+                    <div className={`shrink-0 w-14 text-center rounded-lg py-1.5 ${rate === null ? 'bg-glass-light' : rate >= 70 ? 'bg-accent-green/15 text-accent-green' : rate >= 55 ? 'bg-accent-amber/15 text-accent-amber' : 'bg-accent-red/15 text-accent-red'}`}>
+                      <p className="text-base font-bold leading-tight">{rate !== null ? `${Math.round(rate)}%` : '–'}</p>
+                      <p className="text-[10px] opacity-80">{f.trigger_count ?? 0} picks</p>
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <Link href={`/dashboard/filters/${f.id}`} className="font-semibold hover:text-accent-cyan truncate">{f.name}</Link>
+                        {f.telegram_enabled && <Send className="w-3.5 h-3.5 text-accent-cyan" aria-label="Telegram on" />}
+                        {f.notification_enabled && <Bell className="w-3.5 h-3.5 text-text-muted" aria-label="Browser alerts on" />}
+                        {i.problems.length > 0 && <span className="text-[10px] px-1.5 py-0.5 rounded bg-accent-amber/15 text-accent-amber flex items-center gap-1"><AlertTriangle className="w-3 h-3" />needs fixing</span>}
+                        {i.dupOf.length > 0 && <span className="text-[10px] px-1.5 py-0.5 rounded bg-accent-red/15 text-accent-red">duplicate</span>}
+                      </div>
+                      <p className="text-xs text-text-secondary mt-1 line-clamp-2">{i.summary.join(' · ') || 'No conditions'}</p>
+                      {i.problems.length > 0 && <p className="text-[11px] text-accent-amber mt-1 line-clamp-2">{i.problems.join(' ')}</p>}
+                      {i.dupOf.length > 0 && <p className="text-[11px] text-accent-red mt-1 truncate">Same conditions as: {i.dupOf.join(', ')}</p>}
+                    </div>
+                    <div className="flex items-center gap-0.5 shrink-0">
+                      <button onClick={() => patch(f, { is_active: !f.is_active })} className={`p-2 rounded-lg hover:bg-glass-light ${f.is_active ? 'text-accent-green' : 'text-text-muted'}`} title={f.is_active ? 'Deactivate' : 'Activate'}><Power className="w-4 h-4" /></button>
+                      <button onClick={() => patch(f, { telegram_enabled: !f.telegram_enabled })} className={`p-2 rounded-lg hover:bg-glass-light hidden sm:block ${f.telegram_enabled ? 'text-accent-cyan' : 'text-text-muted'}`} title="Telegram alerts"><Send className="w-4 h-4" /></button>
+                      <Link href={`/dashboard/filters/${f.id}`} className="p-2 rounded-lg hover:bg-glass-light text-text-secondary" title="Edit"><Edit3 className="w-4 h-4" /></Link>
+                      <button onClick={() => duplicate(f)} className="p-2 rounded-lg hover:bg-glass-light text-text-secondary hidden sm:block" title="Copy"><Copy className="w-4 h-4" /></button>
+                      <button onClick={() => remove(f)} className="p-2 rounded-lg hover:bg-glass-light text-text-muted hover:text-accent-red" title="Delete"><Trash2 className="w-4 h-4" /></button>
+                    </div>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        <p className="text-[11px] text-text-muted text-center">Win rate comes from the picks you rated 👍 / 👎 in the Picks tab.</p>
       </div>
     </AuthWrapper>
   );

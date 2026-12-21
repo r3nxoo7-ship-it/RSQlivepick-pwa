@@ -23,7 +23,7 @@ export async function POST(request: NextRequest) {
     const body = await request.json();
     const { triggered_match_id, user_id, feedback } = body;
 
-    if (!triggered_match_id || !user_id || typeof feedback !== 'boolean') {
+    if (!triggered_match_id || !user_id || (typeof feedback !== 'boolean' && feedback !== null)) {
       return NextResponse.json(
         { error: 'triggered_match_id, user_id, and feedback (boolean) are required' },
         { status: 400 }
@@ -35,7 +35,7 @@ export async function POST(request: NextRequest) {
       .from('triggered_matches')
       .update({
         user_feedback: feedback,
-        feedback_at: new Date().toISOString(),
+        feedback_at: feedback === null ? null : new Date().toISOString(),
       })
       .eq('id', triggered_match_id)
       .eq('user_id', user_id)

@@ -45,6 +45,24 @@ export interface User {
   last_login: string | null;
 }
 
+export interface Pick {
+  id: string;
+  match_id: string;
+  filter_id: string;
+  filter_name: string;
+  home_team: string;
+  away_team: string;
+  league_name: string;
+  triggered_at: string;
+  match_time: number;
+  score_home: number;
+  score_away: number;
+  match_status: string;
+  user_feedback: boolean | null;
+  final_score_home: number | null;
+  final_score_away: number | null;
+}
+
 export interface Filter {
   id: string;
   user_id: string;
@@ -619,6 +637,38 @@ export const authHelpers = {
 // ============================================
 
 export const dbHelpers = {
+  /** Picks (triggered matches) of the signed-in user, newest first. */
+  async getPicks(limit = 100): Promise<Pick[]> {
+    try {
+      const user = authHelpers.getCurrentUser();
+      if (!user) return [];
+      const res = await fetch(`/api/triggered-matches/list?user_id=${encodeURIComponent(user.id)}&range=30d&limit=${limit}`, { cache: 'no-store' });
+      if (!res.ok) return [];
+      const json = await res.json();
+      return (json.triggers as Pick[]) || [];
+    } catch (err) {
+      console.error('Error in getPicks:', err);
+      return [];
+    }
+  },
+
+  /** Rate a pick: true = won, false = lost, null = clear. Also refreshes the filter's win rate. */
+  async ratePick(pickId: string, value: boolean | null): Promise<boolean> {
+    try {
+      const user = authHelpers.getCurrentUser();
+      if (!user) return false;
+      const res = await fetch('/api/triggered-matches/feedback', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ triggered_match_id: pickId, user_id: user.id, feedback: value }),
+      });
+      return res.ok;
+    } catch (err) {
+      console.error('Error in ratePick:', err);
+      return false;
+    }
+  },
+
   // ============================================
   // FILTERS - COMPLETE CRUD
   // ============================================

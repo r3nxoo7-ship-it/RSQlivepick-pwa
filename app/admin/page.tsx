@@ -54,7 +54,7 @@ export default function AdminPage() {
       return;
     }
 
-    setSuccess(`Utilizator ${formData.username} creat cu succes!`);
+    setSuccess(`User ${formData.username} created.`);
     setFormData({
       username: '',
       password: '',
@@ -67,7 +67,7 @@ export default function AdminPage() {
   };
 
   const handleDeleteUser = async (userId: string, username: string) => {
-    if (!confirm(`Sigur vrei să ștergi utilizatorul "${username}"?`)) {
+    if (!confirm(`Delete user "${username}"?`)) {
       return;
     }
 
@@ -78,7 +78,7 @@ export default function AdminPage() {
       return;
     }
 
-    setSuccess(`Utilizator ${username} șters cu succes!`);
+    setSuccess(`User ${username} deleted.`);
     loadUsers();
   };
 
@@ -90,7 +90,7 @@ export default function AdminPage() {
       return;
     }
 
-    setSuccess('Status utilizator actualizat!');
+    setSuccess('User status updated.');
     loadUsers();
   };
 
@@ -114,7 +114,7 @@ export default function AdminPage() {
                   Admin Panel
                 </h1>
                 <p className="text-text-secondary mt-1">
-                  Gestionează utilizatorii aplicației
+                  Manage the app users
                 </p>
               </div>
             </div>
@@ -124,7 +124,7 @@ export default function AdminPage() {
               className="btn-primary flex items-center gap-2"
             >
               <UserPlus className="w-5 h-5" />
-              Adaugă User
+              Add user
             </button>
           </div>
 
@@ -159,7 +159,7 @@ export default function AdminPage() {
               className="glass-card p-6"
             >
               <h3 className="text-xl font-display font-semibold mb-4">
-                Adaugă Utilizator Nou
+                Add new user
               </h3>
               <form onSubmit={handleAddUser} className="space-y-4">
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -178,7 +178,7 @@ export default function AdminPage() {
                   </div>
                   <div>
                     <label htmlFor="password" className="block text-sm font-display text-text-secondary mb-2">
-                      Parolă *
+                      Password *
                     </label>
                     <input
                       id="password"
@@ -231,14 +231,14 @@ export default function AdminPage() {
 
                 <div className="flex gap-3">
                   <button type="submit" className="btn-primary">
-                    Creează Utilizator
+                    Create user
                   </button>
                   <button
                     type="button"
                     onClick={() => setShowAddUser(false)}
                     className="btn-secondary"
                   >
-                    Anulează
+                    Cancel
                   </button>
                 </div>
               </form>
@@ -256,12 +256,12 @@ export default function AdminPage() {
             {loading ? (
               <div className="p-12 text-center">
                 <div className="w-12 h-12 rounded-full border-4 border-accent-cyan border-t-transparent animate-spin mx-auto mb-4" />
-                <p className="text-text-secondary">Se încarcă...</p>
+                <p className="text-text-secondary">Loading…</p>
               </div>
             ) : users.length === 0 ? (
               <div className="p-12 text-center">
                 <UserIcon className="w-12 h-12 text-text-muted mx-auto mb-4" />
-                <p className="text-text-secondary">Nu există utilizatori</p>
+                <p className="text-text-secondary">No users yet</p>
               </div>
             ) : (
               <div className="divide-y divide-glass-medium">
@@ -296,9 +296,7 @@ export default function AdminPage() {
                               </span>
                             )}
                             {!user.is_active && (
-                              <span className="px-2 py-0.5 rounded-full bg-text-muted/10 text-text-muted text-xs font-display">
-                                Inactiv
-                              </span>
+                              <span className="px-2 py-0.5 rounded-full bg-text-muted/10 text-text-muted text-xs font-display">Inactive</span>
                             )}
                           </div>
                           <p className="text-sm text-text-secondary">
@@ -306,9 +304,9 @@ export default function AdminPage() {
                             {user.email && ` • ${user.email}`}
                           </p>
                           <p className="text-xs text-text-muted mt-1">
-                            Creat: {new Date(user.created_at).toLocaleDateString('ro-RO')}
+                            Created: {new Date(user.created_at).toLocaleDateString('en-GB')}
                             {user.last_login && (
-                              <> • Ultimul login: {new Date(user.last_login).toLocaleDateString('ro-RO')}</>
+                              <> • Ultimul login: {new Date(user.last_login).toLocaleDateString('en-GB')}</>
                             )}
                           </p>
                         </div>
@@ -322,7 +320,7 @@ export default function AdminPage() {
                               ? 'hover:bg-text-muted/10 text-text-secondary'
                               : 'hover:bg-accent-green/10 text-accent-green'
                           }`}
-                          title={user.is_active ? 'Dezactivează' : 'Activează'}
+                          title={user.is_active ? 'Deactivate' : 'Activate'}
                         >
                           {user.is_active ? (
                             <X className="w-5 h-5" />
@@ -333,7 +331,7 @@ export default function AdminPage() {
                         <button
                           onClick={() => handleDeleteUser(user.id, user.username)}
                           className="p-2 rounded-xl hover:bg-accent-red/10 text-text-secondary hover:text-accent-red transition-all"
-                          title="Șterge"
+                          title="Delete"
                         >
                           <Trash2 className="w-5 h-5" />
                         </button>

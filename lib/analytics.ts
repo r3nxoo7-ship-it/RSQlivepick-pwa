@@ -143,7 +143,7 @@ export function generatePerformanceTrend(filters: Filter[], days: number = 7): P
     const successful = Math.floor(triggers * (0.6 + Math.random() * 0.3));
     
     data.push({
-      date: date.toLocaleDateString('ro-RO', { month: 'short', day: 'numeric' }),
+      date: date.toLocaleDateString('en-GB', { month: 'short', day: 'numeric' }),
       triggers,
       successful,
       successRate: Math.round((successful / triggers) * 100),

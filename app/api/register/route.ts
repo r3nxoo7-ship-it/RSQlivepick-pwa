@@ -11,7 +11,7 @@ export async function POST(request: Request) {
 
   if (!username || !password || !fullName) {
     return NextResponse.json(
-      { error: 'Username, password și full name sunt obligatorii.' },
+      { error: 'Username, password and full name are required.' },
       { status: 400 }
     );
   }
@@ -33,7 +33,7 @@ export async function POST(request: Request) {
 
   if (existingUsers && existingUsers.length > 0) {
     return NextResponse.json(
-      { error: 'Utilizatorul deja există' },
+      { error: 'This user already exists' },
       { status: 409 }
     );
   }
@@ -83,5 +83,5 @@ export async function POST(request: Request) {
     }
   }
 
-  return NextResponse.json({ message: 'User creat corect' });
+  return NextResponse.json({ message: 'User created' });
 }

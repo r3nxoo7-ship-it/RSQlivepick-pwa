@@ -1,7 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Outfit, DM_Sans, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
-import { ScannerInitializer } from "@/components/ScannerInitializer";
+
 import { NotificationClickHandler } from "@/components/NotificationClickHandler";
 
 // ============================================
@@ -58,14 +58,14 @@ export default function RootLayout({
 }) {
   return (
     <html 
-      lang="ro" 
+      lang="en" 
       className={`${outfit.variable} ${dmSans.variable} ${jetbrainsMono.variable}`}
       suppressHydrationWarning
     >
       <head />
       <body className="font-body antialiased bg-primary text-text-primary">
         <NotificationClickHandler />
-        <ScannerInitializer />
+
         {children}
       </body>
     </html>
