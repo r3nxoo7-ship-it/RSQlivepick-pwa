@@ -18,8 +18,9 @@ export async function GET() {
     });
   } catch (error) {
     console.error('live error', error);
+    const cause = error instanceof Error ? `${error.name}: ${error.message}`.slice(0, 120) : 'unknown';
     return NextResponse.json(
-      { error: 'Live data is not available right now.' },
+      { error: 'Live data is not available right now.', cause },
       { status: 502, headers: { 'CDN-Cache-Control': 'public, s-maxage=10' } }
     );
   }

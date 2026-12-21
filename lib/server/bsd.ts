@@ -55,7 +55,8 @@ async function bsd<T = Json>(path: string, attempt = 0): Promise<T> {
     res = await fetch(`${BASE}${path}`, {
       headers: { Authorization: `Token ${token()}`, Accept: 'application/json' },
       cache: 'no-store',
-      signal: AbortSignal.timeout(6000),
+      // first try 6 s; the retry gets more time (a cold provider can be slow)
+      signal: AbortSignal.timeout(attempt === 0 ? 6000 : 9000),
     });
   } catch (e) {
     // network hiccup or timeout: one quick retry
