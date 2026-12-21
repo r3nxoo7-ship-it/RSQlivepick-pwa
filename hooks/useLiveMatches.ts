@@ -39,7 +39,7 @@ export function useLiveMatches(enabled = true) {
     try {
       const res = await fetch('/api/live', { cache: 'no-store' });
       const json = await res.json().catch(() => ({}));
-      if (!res.ok || !Array.isArray(json.matches)) throw new Error(json.error || 'Live data is not available right now.');
+      if (!res.ok || !Array.isArray(json.matches)) throw new Error(`${json.error || 'Live data is not available right now.'} (HTTP ${res.status})`);
       const snapshot = json as LiveSnapshot;
 
       const nextChanges = new Map<number, Set<ChangeKey>>();
@@ -64,7 +64,7 @@ export function useLiveMatches(enabled = true) {
       setData(snapshot);
       setError(null);
     } catch (e) {
-      setError(e instanceof Error && e.message && !e.message.includes('JSON') ? e.message : 'Live data is not available right now.');
+      setError(e instanceof Error && e.message && !e.message.includes('JSON') ? e.message : `Live data is not available right now (${e instanceof Error ? e.name : 'network'}).`);
       // try again soon instead of waiting for the next regular poll
       setTimeout(() => { if (!document.hidden) refreshRef.current?.(); }, 5000);
     } finally {
@@ -99,9 +99,14 @@ export async function fetchFixtures(localDay: Date): Promise<MatchRow[]> {
   const end = new Date(start.getTime() + 86_400_000 - 1);
   const from = start.toISOString().slice(0, 10);
   const to = end.toISOString().slice(0, 10);
-  const res = await fetch(`/api/fixtures?from=${from}&to=${to}`);
-  const json = await res.json();
-  if (!res.ok) throw new Error(json.error || 'Could not load data');
+  let res = await fetch(`/api/fixtures?from=${from}&to=${to}`).catch(() => null);
+  if (!res || !res.ok) {
+    // one retry after a short pause (provider hiccups are usually brief)
+    await new Promise((r) => setTimeout(r, 2000));
+    res = await fetch(`/api/fixtures?from=${from}&to=${to}`);
+  }
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || !Array.isArray(json.matches)) throw new Error(`${json.error || 'Fixtures are not available right now.'} (HTTP ${res.status})`);
   return (json.matches as MatchRow[]).filter((m) => {
     const t = new Date(m.kickoff).getTime();
     return t >= start.getTime() && t <= end.getTime();

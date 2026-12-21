@@ -13,6 +13,15 @@ export function NotificationClickHandler() {
   useEffect(() => {
     // Register service worker message handler for notification clicks
     if ('serviceWorker' in navigator) {
+      // A new app version took over (after a deploy): reload once so the phone runs the new code.
+      let reloaded = false;
+      const hadController = !!navigator.serviceWorker.controller;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (!hadController || reloaded) return;
+        reloaded = true;
+        window.location.reload();
+      });
+      navigator.serviceWorker.getRegistration().then((r) => r?.update()).catch(() => undefined);
       const handleSWMessage = (event: MessageEvent) => {
         console.log('📢 Message from Service Worker:', event.data);
         
