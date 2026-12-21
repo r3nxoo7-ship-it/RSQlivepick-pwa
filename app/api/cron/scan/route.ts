@@ -15,18 +15,18 @@ const MAX_SETTLE_PER_RUN = 15;
 
 type Db = any; // service-role Supabase client
 
-// Picks made by this scanner are stored as 'ongoing'. After the match ends, store the
+// Picks are stored with match_status 'LIVE'. After the match ends, store the
 // final score and mark them 'finished' so History and Analytics can show the result.
 async function settlePicks(db: Db, liveIds: Set<string>) {
   const before = new Date(Date.now() - 100 * 60 * 1000).toISOString();
   const { data } = await db
     .from('triggered_matches')
     .select('match_id')
-    .eq('notification_type', 'cron_scan')
-    .eq('match_status', 'ongoing')
+    .eq('match_status', 'LIVE')
     .lt('triggered_at', before)
-    .limit(200);
-  const ids = [...new Set<string>((data ?? []).map((r: any) => String(r.match_id)))].filter((id: string) => !liveIds.has(id)).slice(0, MAX_SETTLE_PER_RUN);
+    .limit(500);
+  // Bzzoiro event ids are short; older picks used 9-digit ESPN ids and are settled separately.
+  const ids = [...new Set<string>((data ?? []).map((r: any) => String(r.match_id)))].filter((id: string) => Number(id) > 0 && Number(id) < 10_000_000 && !liveIds.has(id)).slice(0, MAX_SETTLE_PER_RUN);
   let settled = 0;
   for (const id of ids) {
     try {
@@ -35,11 +35,10 @@ async function settlePicks(db: Db, liveIds: Set<string>) {
         await (db.from('triggered_matches') as any)
           .update({ match_status: 'finished', final_score_home: r.score[0], final_score_away: r.score[1] })
           .eq('match_id', id)
-          .eq('notification_type', 'cron_scan')
-          .eq('match_status', 'ongoing');
+          .eq('match_status', 'LIVE');
         settled++;
       } else if (r.status === 'postponed' || r.status === 'cancelled') {
-        await (db.from('triggered_matches') as any).update({ match_status: 'cancelled' }).eq('match_id', id).eq('match_status', 'ongoing');
+        await (db.from('triggered_matches') as any).update({ match_status: 'cancelled' }).eq('match_id', id).eq('match_status', 'LIVE');
       }
     } catch {
       // try again on the next run
@@ -201,9 +200,8 @@ export async function GET(request: NextRequest) {
       match_time: h.m.minute ?? 0,
       score_home: h.m.score?.[0] ?? 0,
       score_away: h.m.score?.[1] ?? 0,
-      match_status: 'ongoing',
-      notification_type: 'cron_scan',
-    }]).then(() => undefined, () => undefined);
+      match_status: 'LIVE',
+    }]).then(({ error }: any) => { if (error) console.error('[scan] pick not saved:', error.message); });
     await db.from('matches_history').insert([{
       filter_id: h.f.id,
       user_id: h.f.user_id,

@@ -58,13 +58,14 @@ interface RowProps {
   m: MatchRow;
   changed?: Set<ChangeKey>;
   pinned: boolean;
-  picks: number;
+  picks: string[];
   onOpen: (m: MatchRow) => void;
   onPin: (id: number) => void;
   showStats: boolean;
 }
 
 const Row = memo(function Row({ m, changed, pinned, picks, onOpen, onPin, showStats }: RowProps) {
+  const picked = picks.length > 0;
   const live = m.status === 'live' || m.status === 'ht';
   const s = m.stats;
   const score = m.score ? m.score : null;
@@ -74,7 +75,7 @@ const Row = memo(function Row({ m, changed, pinned, picks, onOpen, onPin, showSt
       tabIndex={0}
       onClick={() => onOpen(m)}
       onKeyDown={(e) => e.key === 'Enter' && onOpen(m)}
-      className={`group border-b border-glass-light hover:bg-glass-light cursor-pointer transition-colors ${picks ? 'bg-accent-green/5' : ''}`}
+      className={`group border-b border-glass-light hover:bg-glass-light cursor-pointer transition-colors ${picked ? 'bg-accent-green/5' : ''}`}
     >
       {/* main line: minute | teams | score | (desktop stats) */}
       <div className="grid grid-cols-[3rem_1fr_auto] xl:grid-cols-[3.25rem_minmax(12rem,1.6fr)_3.5rem_6.5rem_repeat(7,minmax(3.6rem,1fr))_2rem] items-center gap-x-2 px-2 py-2 text-sm">
@@ -85,7 +86,7 @@ const Row = memo(function Row({ m, changed, pinned, picks, onOpen, onPin, showSt
 
         <div className="min-w-0">
           <div className="flex items-center gap-1 min-w-0">
-            {picks > 0 && <Target className="w-3.5 h-3.5 text-accent-green shrink-0" aria-label={`${picks} filters matched`} />}
+            {picked && <Target className="w-3.5 h-3.5 text-accent-green shrink-0" aria-label={`${picks.length} filters matched`} />}
             <span className="truncate font-medium">{m.home}</span>
             {s && s.home.rc ? <span className="text-[10px] px-1 rounded bg-accent-red text-white">{s.home.rc}</span> : null}
           </div>
@@ -93,6 +94,11 @@ const Row = memo(function Row({ m, changed, pinned, picks, onOpen, onPin, showSt
             <span className="truncate font-medium text-text-secondary">{m.away}</span>
             {s && s.away.rc ? <span className="text-[10px] px-1 rounded bg-accent-red text-white">{s.away.rc}</span> : null}
           </div>
+          {picked && (
+            <p className="text-[11px] text-accent-green truncate" title={picks.join('\n')}>
+              🎯 {picks[0]}{picks.length > 1 ? ` +${picks.length - 1} more` : ''}
+            </p>
+          )}
         </div>
 
         <div className={`flex flex-col items-center font-bold tabular-nums rounded px-1 ${changed?.has('score') ? 'flash-goal' : ''}`}>
@@ -160,6 +166,8 @@ export function MatchListHeader() {
   );
 }
 
+const NO_PICKS: string[] = [];
+
 export interface Group { key: string; title: string; matches: MatchRow[] }
 
 export function MatchList({
@@ -168,7 +176,7 @@ export function MatchList({
   groups: Group[];
   changes: Map<number, Set<ChangeKey>>;
   pins: Set<number>;
-  picks: Map<number, number>;
+  picks: Map<number, string[]>;
   onOpen: (m: MatchRow) => void;
   onPin: (id: number) => void;
   showStats?: boolean;
@@ -189,7 +197,7 @@ export function MatchList({
               m={m}
               changed={changes.get(m.id)}
               pinned={pins.has(m.id)}
-              picks={picks.get(m.id) ?? 0}
+              picks={picks.get(m.id) ?? NO_PICKS}
               onOpen={onOpen}
               onPin={onPin}
               showStats={showStats}

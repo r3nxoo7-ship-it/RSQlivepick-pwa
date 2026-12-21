@@ -105,8 +105,8 @@ export default function LivePage() {
   // ---- evaluate personal filters on every update (no extra network calls)
   const hits = useMemo(() => scanMatches(matches, filters.filter((f) => f.is_active)), [matches, filters]);
   const pickCounts = useMemo(() => {
-    const map = new Map<number, number>();
-    hits.forEach((list, id) => map.set(id, list.length));
+    const map = new Map<number, string[]>();
+    hits.forEach((list, id) => map.set(id, list.map((h) => h.filter.name)));
     return map;
   }, [hits]);
 
@@ -380,10 +380,20 @@ export default function LivePage() {
               {history.map((p) => (
                 <li key={p.id} className="px-3 py-2 flex items-center gap-3">
                   <div className="min-w-0 flex-1">
-                    <p className="text-sm font-medium truncate">{p.home_team} {p.score_home}-{p.score_away} {p.away_team}
-                      {p.final_score_home !== null && <span className="text-text-muted font-normal"> · FT {p.final_score_home}-{p.final_score_away}</span>}
-                    </p>
-                    <p className="text-[11px] text-text-muted truncate">🎯 {p.filter_name} · {p.league_name} · {p.match_time}&apos; · {new Date(p.triggered_at).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</p>
+                    <p className="text-xs font-semibold text-accent-cyan truncate">🎯 {p.filter_name}</p>
+                    <p className="text-sm font-medium truncate">{p.home_team} – {p.away_team}</p>
+                    <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[11px]">
+                      <span className="px-1.5 py-0.5 rounded bg-glass-light tabular-nums">At {p.match_time}&apos;: <b>{p.score_home}-{p.score_away}</b></span>
+                      {p.final_score_home !== null && p.final_score_away !== null ? (
+                        <span className="px-1.5 py-0.5 rounded bg-accent-cyan/15 text-accent-cyan tabular-nums">
+                          FT: <b>{p.final_score_home}-{p.final_score_away}</b>
+                          {' '}(+{p.final_score_home + p.final_score_away - p.score_home - p.score_away} after)
+                        </span>
+                      ) : (
+                        <span className="px-1.5 py-0.5 rounded bg-accent-amber/15 text-accent-amber">{p.match_status === 'LIVE' ? 'Waiting for full time' : 'No final score'}</span>
+                      )}
+                      <span className="text-text-muted truncate">{p.league_name} · {new Date(p.triggered_at).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</span>
+                    </div>
                   </div>
                   <div className="flex gap-1 shrink-0">
                     <button onClick={() => rate(p, true)} aria-label="Won" className={`p-2 rounded-lg border ${p.user_feedback === true ? 'bg-accent-green/20 border-accent-green/50 text-accent-green' : 'border-glass-medium text-text-muted hover:text-accent-green'}`}><ThumbsUp className="w-4 h-4" /></button>
