@@ -14,3 +14,10 @@ public/workbox-*.js
 public/workbox-*.js.map
 public/swe-worker-*.js
 public/swe-worker-*.js.map
+
+# local / generated
+*.tsbuildinfo
+.claude/settings.local.json
+.vscode/mcp.json
+*.log
+__pycache__/

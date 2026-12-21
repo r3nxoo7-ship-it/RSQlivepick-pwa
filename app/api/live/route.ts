@@ -4,7 +4,7 @@ import { getLiveSnapshot } from '@/lib/server/bsd';
 // Public, CDN-cached live board. Football scores are not secret, and caching at the
 // edge means every visitor in a region shares one function run per ~20 seconds.
 export const dynamic = 'force-dynamic';
-export const maxDuration = 15;
+export const maxDuration = 25;
 
 export async function GET() {
   try {

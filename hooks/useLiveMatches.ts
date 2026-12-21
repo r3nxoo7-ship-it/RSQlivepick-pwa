@@ -38,8 +38,8 @@ export function useLiveMatches(enabled = true) {
     inflight.current = true;
     try {
       const res = await fetch('/api/live', { cache: 'no-store' });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Could not load data');
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !Array.isArray(json.matches)) throw new Error(json.error || 'Live data is not available right now.');
       const snapshot = json as LiveSnapshot;
 
       const nextChanges = new Map<number, Set<ChangeKey>>();
@@ -64,12 +64,16 @@ export function useLiveMatches(enabled = true) {
       setData(snapshot);
       setError(null);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not load data');
+      setError(e instanceof Error && e.message && !e.message.includes('JSON') ? e.message : 'Live data is not available right now.');
+      // try again soon instead of waiting for the next regular poll
+      setTimeout(() => { if (!document.hidden) refreshRef.current?.(); }, 5000);
     } finally {
       inflight.current = false;
       setLoading(false);
     }
   }, []);
+  const refreshRef = useRef(refresh);
+  refreshRef.current = refresh;
 
   useEffect(() => {
     if (!enabled) return;

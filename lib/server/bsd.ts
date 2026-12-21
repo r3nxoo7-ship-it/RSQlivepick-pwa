@@ -49,12 +49,23 @@ function token() {
   return t;
 }
 
-async function bsd<T = Json>(path: string): Promise<T> {
-  const res = await fetch(`${BASE}${path}`, {
-    headers: { Authorization: `Token ${token()}`, Accept: 'application/json' },
-    cache: 'no-store',
-    signal: AbortSignal.timeout(8000),
-  });
+async function bsd<T = Json>(path: string, attempt = 0): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(`${BASE}${path}`, {
+      headers: { Authorization: `Token ${token()}`, Accept: 'application/json' },
+      cache: 'no-store',
+      signal: AbortSignal.timeout(6000),
+    });
+  } catch (e) {
+    // network hiccup or timeout: one quick retry
+    if (attempt === 0) { await new Promise((r) => setTimeout(r, 500)); return bsd<T>(path, 1); }
+    throw e;
+  }
+  if ((res.status === 429 || res.status >= 500) && attempt === 0) {
+    await new Promise((r) => setTimeout(r, 700));
+    return bsd<T>(path, 1);
+  }
   // ratelimit: "football";r=7410;t=42077
   const rl = res.headers.get('ratelimit');
   if (rl) {
@@ -72,7 +83,14 @@ async function bsd<T = Json>(path: string): Promise<T> {
 async function cached<T>(key: string, ttlMs: number, load: () => Promise<T>): Promise<T> {
   const hit = state.cache.get(key);
   if (hit && Date.now() - hit.at < ttlMs) return hit.value as T;
-  const value = await load();
+  let value: T;
+  try {
+    value = await load();
+  } catch (e) {
+    // provider down: an older copy is better than an error page
+    if (hit) return hit.value as T;
+    throw e;
+  }
   state.cache.set(key, { at: Date.now(), value });
   if (state.cache.size > 300) {
     const oldest = [...state.cache.entries()].sort((a, b) => a[1].at - b[1].at).slice(0, 100);
@@ -221,7 +239,8 @@ export async function loadExtras(id: number, kinds: ('odds' | 'prediction')[]) {
       const data = await bsd<Json>(k === 'odds' ? `/events/${id}/odds/` : `/events/${id}/prediction/`);
       (map as Map<number, { at: number; value: unknown }>).set(id, { at: now, value: k === 'odds' ? toOdds(data.odds) : toPrediction(data) });
     } catch {
-      (map as Map<number, { at: number; value: unknown }>).set(id, { at: now, value: null });
+      // failed: try again in about 10 minutes instead of waiting the full 6 hours
+      (map as Map<number, { at: number; value: unknown }>).set(id, { at: now - EXTRAS_TTL_MS + 10 * 60_000, value: null });
     }
   }));
 }
@@ -266,10 +285,21 @@ async function refreshStats(id: number) {
   state.stats.set(id, { at: Date.now(), home: side(data.stats?.home), away: side(data.stats?.away), momentum });
 }
 
+// A live request must answer within a few seconds even when the provider is slow:
+// stats, odds and predictions are only refreshed while there is time left.
+const LIVE_BUDGET_MS = 7000;
+
 async function loadLive(): Promise<LiveSnapshot> {
+  const started = Date.now();
+  const timeLeft = () => LIVE_BUDGET_MS - (Date.now() - started);
   if (Date.now() - state.live.at >= LIVE_TTL_MS) {
-    const data = await bsd<Json>('/events/live/');
-    state.live = { at: Date.now(), events: data.events ?? data.results ?? [] };
+    try {
+      const data = await bsd<Json>('/events/live/');
+      state.live = { at: Date.now(), events: data.events ?? data.results ?? [] };
+    } catch (e) {
+      // keep showing the last list for up to 10 minutes rather than an error
+      if (!state.live.at || Date.now() - state.live.at > 10 * 60_000) throw e;
+    }
   }
   const leagueMap = await leagues();
   const events = state.live.events;
@@ -288,12 +318,12 @@ async function loadLive(): Promise<LiveSnapshot> {
     .sort((a, b) => b.age - a.age)
     .slice(0, MAX_STATS_PER_REFRESH);
 
-  for (let i = 0; i < due.length; i += 4) {
+  for (let i = 0; i < due.length && timeLeft() > 2500; i += 4) {
     await Promise.allSettled(due.slice(i, i + 4).map((d) => refreshStats(d.id)));
   }
 
   // odds + predictions: once per match, a few per refresh
-  await refreshPredictionsBulk();
+  if (timeLeft() > 2000) await refreshPredictionsBulk().catch(() => undefined);
   const extrasDue: { id: number; kinds: ('odds' | 'prediction')[] }[] = [];
   for (const e of events) {
     const kinds: ('odds' | 'prediction')[] = [];
@@ -301,7 +331,10 @@ async function loadLive(): Promise<LiveSnapshot> {
     if (!state.predictions.has(e.id)) kinds.push('prediction');
     if (kinds.length) extrasDue.push({ id: e.id, kinds });
   }
-  for (const x of extrasDue.slice(0, MAX_EXTRAS_PER_REFRESH)) await loadExtras(x.id, x.kinds);
+  const extras = extrasDue.slice(0, MAX_EXTRAS_PER_REFRESH);
+  for (let i = 0; i < extras.length && timeLeft() > 1500; i += 4) {
+    await Promise.allSettled(extras.slice(i, i + 4).map((x) => loadExtras(x.id, x.kinds)));
+  }
 
   // forget stats of matches that are no longer live
   const liveIds = new Set(events.map((e) => e.id));
