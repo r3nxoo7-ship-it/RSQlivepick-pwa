@@ -46,7 +46,11 @@ export function useLiveMatches(enabled = true) {
     try {
       const res = await fetchWithTimeout('/api/live', { cache: 'no-store' });
       const json = await res.json().catch(() => ({}));
-      if (!res.ok || !Array.isArray(json.matches)) throw new Error(`${json.error || 'Live data is not available right now.'} (HTTP ${res.status})`);
+      if (!res.ok || !Array.isArray(json.matches)) {
+        // say who failed: our server (cause), Vercel (x-vercel-error) or a proxy on the way (neither)
+        const who = json.cause || res.headers.get('x-vercel-error') || (json.error ? 'server' : 'proxy or network');
+        throw new Error(`${json.error || 'Live data is not available right now.'} (HTTP ${res.status} · ${who})`);
+      }
       const snapshot = json as LiveSnapshot;
 
       const nextChanges = new Map<number, Set<ChangeKey>>();
