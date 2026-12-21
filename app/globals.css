@@ -141,3 +141,12 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .flash, .flash-goal { animation: none; }
 }
+
+/* Phones: frosted-glass blur is expensive to repaint while scrolling. Use solid panels. */
+@media (max-width: 1023px) {
+  *, *::before, *::after {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+  .glass-card { background-color: rgba(21, 25, 52, 0.96); }
+}
