@@ -34,6 +34,10 @@ export const metadata: Metadata = {
   title: "R$Q Football Scanner - Live Match Alerts",
   description: "Get instant notifications for live football matches based on your custom filters",
   manifest: "/manifest.json",
+  icons: {
+    icon: [{ url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" }],
+    apple: [{ url: "/icons/icon-180.png", sizes: "180x180", type: "image/png" }],
+  },
   appleWebApp: {
     capable: true,
     statusBarStyle: "default",

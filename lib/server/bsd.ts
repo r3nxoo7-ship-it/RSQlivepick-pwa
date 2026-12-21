@@ -446,3 +446,10 @@ export async function getEventResult(id: number): Promise<{ status: MatchRow['st
     return { status: row.status, score: row.score, ht };
   });
 }
+
+export async function getLeagues(): Promise<{ id: number; name: string; country: string }[]> {
+  const map = await leagues();
+  return [...map.entries()]
+    .map(([id, l]) => ({ id, name: l.name, country: l.country }))
+    .sort((a, b) => a.country.localeCompare(b.country) || a.name.localeCompare(b.name));
+}
