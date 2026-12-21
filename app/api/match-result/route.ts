@@ -67,6 +67,22 @@ export async function GET(request: NextRequest) {
 
     const tmAny = tmAnyRows && tmAnyRows.length > 0 ? tmAnyRows[0] : null;
 
+    // The final score stored on the pick is the most reliable source (settled by the
+    // scanner or corrected from Bzzoiro); the ESPN sync table is often stale.
+    if (tmAny && tmAny.match_status === 'finished' && tmAny.final_score_home != null && tmAny.final_score_away != null) {
+      return NextResponse.json({
+        matchId,
+        homeTeam: tmAny.home_team,
+        awayTeam: tmAny.away_team,
+        scoreHome: tmAny.final_score_home,
+        scoreAway: tmAny.final_score_away,
+        status: 'FT',
+        statusLong: 'Match Finished',
+        league: tmAny.league_name,
+        source: 'triggered_matches_final',
+      });
+    }
+
     if (!matches || matches.length === 0) {
       console.log(`⚠️ [Match Result] Match ${matchId} not found in espn_matches — trying triggered_matches fallback`);
 

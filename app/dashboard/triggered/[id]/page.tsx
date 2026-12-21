@@ -261,15 +261,16 @@ export default function TriggeredMatchDetailsPage() {
   const filterName = triggered.filter_name;
   const triggeredAt = new Date(triggered.triggered_at);
   // Use final/current match scores from live API, not triggered scores
-  const homeScore = match?.score?.fulltime?.home ?? triggered.score_home ?? 0;
-  const awayScore = match?.score?.fulltime?.away ?? triggered.score_away ?? 0;
+  // Prefer the final score stored on the pick (reliable), then live/ESPN data, then the trigger score
+  const homeScore = (triggered as any).final_score_home ?? match?.score?.fulltime?.home ?? triggered.score_home ?? 0;
+  const awayScore = (triggered as any).final_score_away ?? match?.score?.fulltime?.away ?? triggered.score_away ?? 0;
   // Show triggered scores for context
   const triggeredHomeScore = triggered.score_home ?? 0;
   const triggeredAwayScore = triggered.score_away ?? 0;
   const scoreChanged = homeScore !== triggeredHomeScore || awayScore !== triggeredAwayScore;
   // Halftime scores from stats (ESPN/SofaScore) or match data
-  const htHome = stats?.homeHalfScore ?? match?.score?.halftime?.home;
-  const htAway = stats?.awayHalfScore ?? match?.score?.halftime?.away;
+  const htHome = (triggered as any).ht_score_home ?? stats?.homeHalfScore ?? match?.score?.halftime?.home;
+  const htAway = (triggered as any).ht_score_away ?? stats?.awayHalfScore ?? match?.score?.halftime?.away;
   const hasHalfTime = htHome != null && htAway != null;
   // 2nd half scores (derived)
   const shHome = hasHalfTime ? homeScore - (htHome ?? 0) : null;

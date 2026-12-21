@@ -33,7 +33,7 @@ async function settlePicks(db: Db, liveIds: Set<string>) {
       const r = await getEventResult(Number(id));
       if (r.status === 'finished' && r.score) {
         await (db.from('triggered_matches') as any)
-          .update({ match_status: 'finished', final_score_home: r.score[0], final_score_away: r.score[1] })
+          .update({ match_status: 'finished', final_score_home: r.score[0], final_score_away: r.score[1], ...(r.ht ? { ht_score_home: r.ht[0], ht_score_away: r.ht[1] } : {}) })
           .eq('match_id', id)
           .eq('match_status', 'LIVE');
         settled++;

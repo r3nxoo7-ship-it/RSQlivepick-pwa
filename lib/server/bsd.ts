@@ -403,10 +403,12 @@ export function quotaInfo() {
 }
 
 /** Status and score of one match (1 request, cached 5 min). Used to settle picks after full time. */
-export async function getEventResult(id: number): Promise<{ status: MatchRow['status']; score: [number, number] | null }> {
+export async function getEventResult(id: number): Promise<{ status: MatchRow['status']; score: [number, number] | null; ht: [number, number] | null }> {
   return cached(`result:${id}`, 300_000, async () => {
     const event = await bsd<Json>(`/events/${id}/`);
     const row = toRow(event, await leagues());
-    return { status: row.status, score: row.score };
+    const hh = Number(event.home_score_ht), ha = Number(event.away_score_ht);
+    const ht: [number, number] | null = event.home_score_ht != null && event.away_score_ht != null && Number.isFinite(hh) && Number.isFinite(ha) ? [hh, ha] : null;
+    return { status: row.status, score: row.score, ht };
   });
 }
