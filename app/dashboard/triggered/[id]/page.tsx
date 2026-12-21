@@ -64,9 +64,13 @@ export default function TriggeredMatchDetailsPage() {
         setTriggered(foundTriggered);
 
         // Fetch live match data and ESPN statistics
+        // Picks from the server scanner use Bzzoiro event ids (short numbers)
+        const isBsd = /^\d+$/.test(String(foundTriggered.match_id)) && Number(foundTriggered.match_id) < 10_000_000;
         try {
-          const matchData = await getMatchById(foundTriggered.match_id);
-          setMatch(matchData);
+          if (!isBsd) {
+            const matchData = await getMatchById(foundTriggered.match_id);
+            setMatch(matchData);
+          }
         } catch (matchError) {
           console.error('Error fetching match data:', matchError);
         }
@@ -81,6 +85,40 @@ export default function TriggeredMatchDetailsPage() {
           let fetchedFirstHalf: any = null;
           let fetchedSecondHalf: any = null;
 
+          // 0. Bzzoiro picks: score, status and statistics from /api/match
+          if (isBsd) {
+            try {
+              const res = await fetch(`/api/match/${rawMatchId}`);
+              if (res.ok) {
+                const d = await res.json();
+                const toStats = (h: any, a: any) => h && a ? ({
+                  homePoss: h.poss ?? 0, awayPoss: a.poss ?? 0,
+                  homeShots: h.shots ?? 0, awayShots: a.shots ?? 0,
+                  homeSoT: h.sot ?? 0, awaySoT: a.sot ?? 0,
+                  homeCorners: h.corners ?? 0, awayCorners: a.corners ?? 0,
+                  homeFouls: h.fouls ?? 0, awayFouls: a.fouls ?? 0,
+                  homeOffsides: h.offsides ?? 0, awayOffsides: a.offsides ?? 0,
+                  homeYellow: h.yc ?? 0, awayYellow: a.yc ?? 0,
+                  homeRed: h.rc ?? 0, awayRed: a.rc ?? 0,
+                  homeXg: h.xg ?? null, awayXg: a.xg ?? null,
+                  homeDangerousAttacks: h.finalThird ?? 0, awayDangerousAttacks: a.finalThird ?? 0,
+                }) : null;
+                const m = d.match;
+                if (m?.stats) fetchedStats = toStats(m.stats.home, m.stats.away);
+                if (d.halves?.first) fetchedFirstHalf = toStats(d.halves.first.home, d.halves.first.away);
+                if (d.halves?.second) fetchedSecondHalf = toStats(d.halves.second.home, d.halves.second.away);
+                if (m?.score) {
+                  setMatch({ score: { fulltime: { home: m.score[0], away: m.score[1] }, halftime: { home: m.ht ? m.ht[0] : null, away: m.ht ? m.ht[1] : null } } } as any);
+                  const label = m.status === 'finished' ? 'finished' : m.status === 'ht' ? 'half-time' : m.status === 'live' ? `live ${m.minute ?? ''}'` : m.status;
+                  setTriggered((t: any) => t ? ({
+                    ...t,
+                    match_status: label,
+                    ...(m.status === 'finished' ? { final_score_home: m.score[0], final_score_away: m.score[1] } : {}),
+                  }) : t);
+                }
+              }
+            } catch { /* fall through: nothing shown */ }
+          } else
           // 1. For SofaScore matches, go directly to SofaScore stats
           if (sofascoreEventId) {
             try {

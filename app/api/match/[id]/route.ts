@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getMatchDetail } from '@/lib/server/bsd';
 
 export const dynamic = 'force-dynamic';
-export const maxDuration = 15;
+export const maxDuration = 25;
 
 export async function GET(_request: NextRequest, { params }: { params: { id: string } }) {
   if (!/^\d{1,9}$/.test(params.id)) {

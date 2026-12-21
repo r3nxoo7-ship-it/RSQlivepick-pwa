@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
-import { getEventResult, getLiveSnapshot, getSubstitutions, loadExtras } from '@/lib/server/bsd';
+import { getEventResult, getFixtures, getLiveSnapshot, getSubstitutions, loadExtras } from '@/lib/server/bsd';
 import { evaluateFilter, onlyNeedsData, type Need } from '@/lib/filters/engine';
 import type { MatchRow } from '@/lib/match-types';
 
@@ -42,6 +42,52 @@ async function settlePicks(db: Db, liveIds: Set<string>) {
       }
     } catch {
       // try again on the next run
+    }
+  }
+  return settled + await settleOldPicks(db);
+}
+
+const normTeam = (s: string) => (s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+  .replace(/\([^)]*\)/g, ' ').replace(/\b(fc|afc|cf|sc|fk|sk|ac|as|club|de|calcio|sv|rc|cd|ud)\b/g, ' ')
+  .replace(/[^a-z0-9]+/g, ' ').trim();
+function sameTeam(a: string, b: string) {
+  const x = normTeam(a), y = normTeam(b);
+  if (!x || !y) return false;
+  if (x === y || x.includes(y) || y.includes(x)) return true;
+  const words = new Set(x.split(' ').filter((w) => w.length > 3));
+  return y.split(' ').some((w) => w.length > 3 && words.has(w));
+}
+
+// Picks made by the old in-browser scanner carry ESPN ids. Find the same match in
+// Bzzoiro's fixtures (by day and team names) and store its final score.
+async function settleOldPicks(db: Db) {
+  const before = new Date(Date.now() - 120 * 60 * 1000).toISOString();
+  const since = new Date(Date.now() - 3 * 86400_000).toISOString();
+  const { data } = await db
+    .from('triggered_matches')
+    .select('match_id,home_team,away_team,score_home,score_away,triggered_at')
+    .eq('match_status', 'LIVE')
+    .lt('triggered_at', before)
+    .gte('triggered_at', since)
+    .limit(500);
+  const byMatch = new Map<string, any>();
+  for (const r of data ?? []) if (Number(r.match_id) >= 10_000_000 && !byMatch.has(r.match_id)) byMatch.set(r.match_id, r);
+  let settled = 0;
+  for (const r of [...byMatch.values()].slice(0, 6)) {
+    try {
+      const day = r.triggered_at.slice(0, 10);
+      const prev = new Date(new Date(day).getTime() - 86400_000).toISOString().slice(0, 10);
+      const fixtures = [...await getFixtures(day, day), ...await getFixtures(prev, prev)];
+      const m = fixtures.find((x) => sameTeam(x.home, r.home_team) && sameTeam(x.away, r.away_team));
+      if (!m || m.status !== 'finished' || !m.score) continue;
+      if (m.score[0] < r.score_home || m.score[1] < r.score_away) continue; // not the same match
+      await db.from('triggered_matches')
+        .update({ match_status: 'finished', final_score_home: m.score[0], final_score_away: m.score[1], ...(m.ht ? { ht_score_home: m.ht[0], ht_score_away: m.ht[1] } : {}) })
+        .eq('match_id', r.match_id)
+        .eq('match_status', 'LIVE');
+      settled++;
+    } catch {
+      // try again next run
     }
   }
   return settled;
