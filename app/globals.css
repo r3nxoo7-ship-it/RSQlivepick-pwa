@@ -114,3 +114,30 @@ body {
 .bg-accent-amber { background-color: #fbbf24; }
 .text-accent-green { color: #4ade80; }
 .bg-accent-green { background-color: #4ade80; }
+/* Live board helpers */
+.animation-delay-200 { animation-delay: 200ms; }
+.skeleton {
+  @apply animate-pulse rounded;
+  background: rgba(255, 255, 255, 0.1);
+}
+.chip {
+  @apply shrink-0 inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-medium border border-glass-medium bg-glass-light text-text-secondary transition-colors;
+}
+.chip-on {
+  @apply bg-accent-cyan/15 text-accent-cyan border-accent-cyan/40;
+}
+.no-scrollbar { scrollbar-width: none; }
+.no-scrollbar::-webkit-scrollbar { display: none; }
+@keyframes value-flash {
+  0% { background-color: rgba(255, 184, 0, 0.45); }
+  100% { background-color: transparent; }
+}
+@keyframes goal-flash {
+  0%, 30% { background-color: rgba(16, 185, 129, 0.6); }
+  100% { background-color: transparent; }
+}
+.flash { animation: value-flash 2s ease-out; }
+.flash-goal { animation: goal-flash 6s ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  .flash, .flash-goal { animation: none; }
+}

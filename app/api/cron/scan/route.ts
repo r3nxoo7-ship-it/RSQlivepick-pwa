@@ -1,43 +1,93 @@
-/**
- * GET/POST /api/cron/scan
- *
- * Vercel Hobby Cron Job — runs daily at 01:00 UTC (configured in vercel.json).
- * Scans live football matches against every user's active Telegram-enabled filters
- * and sends notifications when conditions are met.
- *
- * Protected by CRON_SECRET environment variable.
- * Vercel also sends Authorization: Bearer {CRON_SECRET} automatically.
- */
-
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
-import { getLiveMatches, getMatchStatistics } from '@/lib/api-football';
-import { matchesFilter } from '@/lib/filter-engine';
-import * as espnSync from '@/lib/espn-sync';
-import type { Filter } from '@/lib/supabase';
+import { getEventResult, getLiveSnapshot, getSubstitutions, loadExtras } from '@/lib/server/bsd';
+import { evaluateFilter, onlyNeedsData, type Need } from '@/lib/filters/engine';
+import type { MatchRow } from '@/lib/match-types';
 
-// ─── Supabase service-role client (bypasses RLS) ─────────────────────────────
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!,
-);
+// Server-side scanner: runs every 1–2 minutes from an external free scheduler
+// (cron-job.org), so alerts arrive even when nobody has the app open.
+// Vercel Hobby crons run only once a day, which is why it is triggered externally.
+export const dynamic = 'force-dynamic';
+export const maxDuration = 30;
 
-const BOT_TOKEN = (
-  process.env.TELEGRAM_BOT_TOKEN ||
-  process.env.NEXT_PUBLIC_TELEGRAM_BOT_TOKEN ||
-  ''
-).trim();
-const TELEGRAM_API = `https://api.telegram.org/bot${BOT_TOKEN}`;
+const MAX_SENDS_PER_RUN = 60;
+const MAX_SETTLE_PER_RUN = 15;
 
-// ─── Helpers ──────────────────────────────────────────────────────────────────
+type Db = any; // service-role Supabase client
 
-async function sendTelegram(chatId: string | number, text: string): Promise<boolean> {
-  if (!BOT_TOKEN) return false;
+// Picks are stored with match_status 'LIVE'. After the match ends, store the
+// final score and mark them 'finished' so History and Analytics can show the result.
+async function settlePicks(db: Db, liveIds: Set<string>) {
+  const before = new Date(Date.now() - 100 * 60 * 1000).toISOString();
+  const { data } = await db
+    .from('triggered_matches')
+    .select('match_id')
+    .eq('match_status', 'LIVE')
+    .lt('triggered_at', before)
+    .limit(500);
+  // Bzzoiro event ids are short; older picks used 9-digit ESPN ids and are settled separately.
+  const ids = [...new Set<string>((data ?? []).map((r: any) => String(r.match_id)))].filter((id: string) => Number(id) > 0 && Number(id) < 10_000_000 && !liveIds.has(id)).slice(0, MAX_SETTLE_PER_RUN);
+  let settled = 0;
+  for (const id of ids) {
+    try {
+      const r = await getEventResult(Number(id));
+      if (r.status === 'finished' && r.score) {
+        await (db.from('triggered_matches') as any)
+          .update({ match_status: 'finished', final_score_home: r.score[0], final_score_away: r.score[1], ...(r.ht ? { ht_score_home: r.ht[0], ht_score_away: r.ht[1] } : {}) })
+          .eq('match_id', id)
+          .eq('match_status', 'LIVE');
+        settled++;
+      } else if (r.status === 'postponed' || r.status === 'cancelled') {
+        await (db.from('triggered_matches') as any).update({ match_status: 'cancelled' }).eq('match_id', id).eq('match_status', 'LIVE');
+      }
+    } catch {
+      // try again on the next run
+    }
+  }
+  return settled;
+}
+
+function authorized(request: NextRequest) {
+  const secret = process.env.CRON_SECRET;
+  if (!secret) return false;
+  const header = request.headers.get('authorization');
+  const key = request.nextUrl.searchParams.get('key');
+  return header === `Bearer ${secret}` || key === secret;
+}
+
+function escapeHtml(s: string) {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function alertText(m: MatchRow, filterName: string, reasons: string[]) {
+  const score = m.score ? `${m.score[0]}-${m.score[1]}` : '-';
+  const s = m.stats;
+  const line = s
+    ? `📊 Corners ${s.home.corners ?? 0}-${s.away.corners ?? 0} · On target ${s.home.sot ?? 0}-${s.away.sot ?? 0} · xG ${(s.home.xg ?? 0).toFixed(2)}-${(s.away.xg ?? 0).toFixed(2)}`
+    : '';
+  return [
+    `🎯 <b>${escapeHtml(filterName)}</b>`,
+    '',
+    `⚽ <b>${escapeHtml(m.home)} ${score} ${escapeHtml(m.away)}</b>`,
+    `🏆 ${escapeHtml(m.league)}${m.country ? ` (${escapeHtml(m.country)})` : ''}`,
+    `⏱️ ${m.status === 'ht' ? 'Half-time' : `${m.minute ?? '?'}'`}`,
+    line,
+    '',
+    ...reasons.slice(0, 6).map((r) => `✅ ${escapeHtml(r)}`),
+  ]
+    .filter((l, i, arr) => !(l === '' && arr[i - 1] === ''))
+    .join('\n');
+}
+
+async function sendTelegram(chatId: string, text: string) {
+  const token = process.env.TELEGRAM_BOT_TOKEN;
+  if (!token) return false;
   try {
-    const res = await fetch(`${TELEGRAM_API}/sendMessage`, {
+    const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ chat_id: chatId, text, parse_mode: 'HTML' }),
+      body: JSON.stringify({ chat_id: chatId, text, parse_mode: 'HTML', disable_web_page_preview: true }),
+      signal: AbortSignal.timeout(6000),
     });
     return res.ok;
   } catch {
@@ -45,226 +95,135 @@ async function sendTelegram(chatId: string | number, text: string): Promise<bool
   }
 }
 
-/** Check if we already notified this user about this match×filter combo in the last 4 hours */
-async function alreadyNotified(userId: string, matchId: string, filterId: string): Promise<boolean> {
-  const since = new Date(Date.now() - 4 * 60 * 60 * 1000).toISOString();
-  const { data } = await supabase
-    .from('triggered_matches')
-    .select('id')
-    .eq('user_id', userId)
-    .eq('match_id', matchId)
-    .eq('filter_id', filterId)
-    .gte('created_at', since)
-    .limit(1);
-  return (data?.length ?? 0) > 0;
-}
+export async function GET(request: NextRequest) {
+  if (!authorized(request)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-async function logTriggered(params: {
-  userId: string; matchId: string; filterId: string; filterName: string;
-  homeTeam: string; awayTeam: string; leagueName: string;
-  scoreHome: number; scoreAway: number; matchTime: number | null;
-}) {
-  await supabase.from('triggered_matches').insert({
-    user_id: params.userId,
-    match_id: params.matchId,
-    filter_id: params.filterId,
-    filter_name: params.filterName,
-    home_team: params.homeTeam,
-    away_team: params.awayTeam,
-    league_name: params.leagueName,
-    score_home: params.scoreHome,
-    score_away: params.scoreAway,
-    match_time: params.matchTime,
-    match_status: 'live',
-    notification_type: 'cron_scan',
-    triggered_at: new Date().toISOString(),
-  });
-}
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !serviceKey) return NextResponse.json({ error: 'Database configuration missing' }, { status: 500 });
+  const db = createClient(url, serviceKey, { auth: { persistSession: false } });
 
-// ─── Stats to format a notification message ──────────────────────────────────
+  // Querying filters on every run also keeps the free Supabase project from pausing.
+  const { data: filters, error: filterError } = await db
+    .from('filters')
+    .select('id,user_id,name,conditions,is_active,notification_enabled,telegram_enabled,trigger_count')
+    .eq('is_active', true);
+  if (filterError) return NextResponse.json({ error: filterError.message }, { status: 500 });
 
-function buildMessage(match: any, filter: Filter, matchedConditions: string[]): string {
-  const home = match.teams?.home?.name ?? 'Home';
-  const away = match.teams?.away?.name ?? 'Away';
-  const league = match.league?.name ?? 'Unknown League';
-  const scoreH = match.goals?.home ?? 0;
-  const scoreA = match.goals?.away ?? 0;
-  const min = match.fixture?.status?.elapsed;
-
-  const lines = [
-    `🎯 <b>LivePick Alert — Filter Triggered!</b>`,
-    ``,
-    `⚽ <b>${home} vs ${away}</b>`,
-    `🏆 ${league}`,
-    `🔢 Score: <b>${scoreH} – ${scoreA}</b>${min ? `  ⏱️ ${min}'` : ''}`,
-    ``,
-    `📋 Filter: <b>${filter.name}</b>`,
-  ];
-
-  if (matchedConditions.length > 0) {
-    lines.push(``, `✅ Matched conditions:`);
-    for (const c of matchedConditions.slice(0, 8)) lines.push(`  • ${c}`);
+  const snapshot = await getLiveSnapshot();
+  const live = snapshot.matches.filter((m) => (m.status === 'live' || m.status === 'ht') && m.stats);
+  // ?dry=1 shows what would fire without sending or saving anything.
+  const dry = request.nextUrl.searchParams.get('dry') === '1';
+  const settled = dry ? 0 : await settlePicks(db, new Set(snapshot.matches.map((m) => String(m.id))));
+  if (!filters?.length || !live.length) {
+    return NextResponse.json({ ok: true, live: snapshot.matches.length, filters: filters?.length ?? 0, picks: 0, settled });
   }
 
-  lines.push(``, `<i>Open LivePick to view full details.</i>`);
-  return lines.join('\n');
-}
-
-// ─── Main handler ─────────────────────────────────────────────────────────────
-
-export async function GET(req: NextRequest) {
-  // Vercel sends Authorization: Bearer {CRON_SECRET} for cron invocations
-  const authHeader = req.headers.get('authorization');
-  const cronSecret = process.env.CRON_SECRET;
-
-  if (!cronSecret) {
-    console.error('[CronScan] CRON_SECRET is not configured');
-    return NextResponse.json({ error: 'Cron is not configured' }, { status: 503 });
-  }
-  if (authHeader !== `Bearer ${cronSecret}`) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  }
-
-  const startedAt = Date.now();
-
-  try {
-    // 0. Refresh ESPN data in Supabase (fire-and-forget; non-critical) ─────────
-    espnSync.syncAllMatches().catch(err =>
-      console.warn('[CronScan] ESPN sync failed (non-critical):', err instanceof Error ? err.message : err)
-    );
-
-    // 1. Fetch live matches ────────────────────────────────────────────────────
-    const matches = await getLiveMatches();
-
-    if (matches.length === 0) {
-      return NextResponse.json({ ok: true, message: 'No live matches', notifications: 0 });
-    }
-
-    // 1b. Enrich matches with stats from API-Football ─────────────────────────
-    //     /fixtures?live=all does NOT include statistics; fetch them per-match.
-    //     Limit to first 15 live matches to stay within rate limits.
-    const liveOnly = matches.filter(m => {
-      const s = m.fixture?.status?.short;
-      return s && s !== 'NS' && s !== 'TBD' && s !== 'PST' && s !== 'CANC';
-    });
-    const statsResults = await Promise.allSettled(
-      liveOnly.slice(0, 15).map(async m => {
-        if (m.statistics && m.statistics.length > 0) return; // already has stats
-        try {
-          const stats = await getMatchStatistics(m.fixture.id);
-          if (stats && stats.length > 0) m.statistics = stats;
-        } catch { /* non-fatal */ }
-      })
-    );
-    const enrichedCount = statsResults.filter(r => r.status === 'fulfilled').length;
-    console.log(`[CronScan] Enriched ${enrichedCount}/${liveOnly.length} matches with stats`);
-
-
-    // 2. Load all Telegram-enabled active filters (across all users) ──────────
-    //    We join profiles to get the telegram_chat_id in one query.
-    const { data: filterRows, error: filterErr } = await supabase
-      .from('filters')
-      .select(`
-        id, name, conditions, user_id, is_active, telegram_enabled, notification_enabled
-      `)
-      .eq('is_active', true)
-      .eq('telegram_enabled', true);
-
-    if (filterErr) {
-      console.error('[CronScan] Error fetching filters:', filterErr);
-      return NextResponse.json({ error: 'DB error fetching filters' }, { status: 500 });
-    }
-
-    if (!filterRows || filterRows.length === 0) {
-      return NextResponse.json({ ok: true, message: 'No telegram-enabled active filters', notifications: 0 });
-    }
-
-    // 3. Build a map of userId → telegram_chat_id ─────────────────────────────
-    const userIds = [...new Set(filterRows.map(f => f.user_id))];
-    const { data: profiles } = await supabase
-      .from('profiles')
-      .select('id, telegram_chat_id')
-      .in('id', userIds);
-
-    const chatIdByUser = new Map<string, string>();
-    for (const p of profiles ?? []) {
-      if (p.telegram_chat_id) chatIdByUser.set(p.id, p.telegram_chat_id);
-    }
-
-    // Discard filters for users without a configured chat_id
-    const activeFilters = filterRows.filter(f => chatIdByUser.has(f.user_id)) as Filter[];
-
-    if (activeFilters.length === 0) {
-      return NextResponse.json({
-        ok: true,
-        message: 'No users have telegram_chat_id configured',
-        notifications: 0,
-      });
-    }
-
-    // 4. Run filter matching for every match × filter combo ────────────────────
-    let notificationsSent = 0;
-
-    for (const match of matches) {
-      const status = match.fixture?.status?.short;
-      if (!status || status === 'NS' || status === 'TBD' || status === 'PST' || status === 'CANC') continue;
-
-      const matchId = String(match.fixture?.id);
-
-      for (const filter of activeFilters) {
-        const chatId = chatIdByUser.get(filter.user_id);
-        if (!chatId) continue;
-
-        try {
-          const result = await matchesFilter(match, filter as any);
-          if (!result.matches) continue;
-
-          // Dedup — skip if already notified in last 4h
-          if (await alreadyNotified(filter.user_id, matchId, filter.id)) continue;
-
-          // Send Telegram message
-          const text = buildMessage(match, filter as any, result.matchedConditions ?? []);
-          const sent = await sendTelegram(chatId, text);
-
-          // Log regardless (so we don't spam even if Telegram fails)
-          await logTriggered({
-            userId: filter.user_id,
-            matchId,
-            filterId: filter.id,
-            filterName: filter.name,
-            homeTeam: match.teams?.home?.name ?? '',
-            awayTeam: match.teams?.away?.name ?? '',
-            leagueName: match.league?.name ?? '',
-            scoreHome: match.goals?.home ?? 0,
-            scoreAway: match.goals?.away ?? 0,
-            matchTime: match.fixture?.status?.elapsed ?? null,
-          });
-
-          if (sent) notificationsSent++;
-
-          // Rate-limit: respect Telegram's 30 msg/s limit
-          if (notificationsSent % 25 === 0) await new Promise(r => setTimeout(r, 1000));
-        } catch (e) {
-          console.error(`[CronScan] Error processing filter ${filter.id}:`, e);
+  const hits: { m: MatchRow; f: (typeof filters)[number]; reasons: string[] }[] = [];
+  let extraLoads = 0;
+  for (const original of live) {
+    let m: MatchRow = original;
+    for (const f of filters) {
+      let r = evaluateFilter(m, f);
+      // Everything else passes but odds / prediction / substitutions are missing:
+      // load them for this match only (keeps the daily quota small) and check again.
+      if (!r.ok && onlyNeedsData(r) && extraLoads < 20) {
+        extraLoads++;
+        const needs = new Set<Need>(r.needs);
+        const kinds = (['odds', 'prediction'] as const).filter((k) => needs.has(k));
+        if (kinds.length) {
+          await loadExtras(m.id, [...kinds]);
+          const fresh = (await getLiveSnapshot()).matches.find((x) => x.id === m.id);
+          if (fresh) m = { ...fresh, subs: m.subs };
         }
+        if (needs.has('subs') && m.subs === undefined) m = { ...m, subs: await getSubstitutions(m.id) };
+        r = evaluateFilter(m, f);
       }
+      if (r.ok) hits.push({ m, f, reasons: r.matched });
     }
-
-    const elapsed = Date.now() - startedAt;
-    console.log(`[CronScan] Done. ${notificationsSent} notifications sent in ${elapsed}ms`);
-
-    return NextResponse.json({
-      ok: true,
-      matchesScanned: matches.length,
-      filtersChecked: activeFilters.length,
-      notifications: notificationsSent,
-      elapsedMs: elapsed,
-    });
-  } catch (err) {
-    console.error('[CronScan] Fatal error:', err);
-    return NextResponse.json({ error: 'Internal error' }, { status: 500 });
   }
+  if (!hits.length) return NextResponse.json({ ok: true, live: live.length, filters: filters.length, picks: 0, settled });
+
+  // Skip picks already recorded (one alert per user + filter + match).
+  const matchIds = [...new Set(hits.map((h) => String(h.m.id)))];
+  const { data: existing } = await db
+    .from('triggered_matches')
+    .select('user_id,filter_id,match_id')
+    .in('match_id', matchIds);
+  const seen = new Set((existing ?? []).map((e: any) => `${e.user_id}|${e.filter_id}|${e.match_id}`));
+  const fresh = hits.filter((h) => !seen.has(`${h.f.user_id}|${h.f.id}|${h.m.id}`)).slice(0, MAX_SENDS_PER_RUN);
+  if (!fresh.length) return NextResponse.json({ ok: true, live: live.length, filters: filters.length, picks: 0, settled });
+  if (dry) {
+    return NextResponse.json({
+      ok: true, dry: true, live: live.length, filters: filters.length, picks: fresh.length,
+      wouldSend: fresh.map((h) => ({ filter: h.f.name, match: `${h.m.home} - ${h.m.away}`, minute: h.m.minute, reasons: h.reasons })),
+    });
+  }
+
+  const userIds = [...new Set(fresh.map((h) => h.f.user_id))];
+  const { data: profiles } = await db
+    .from('profiles')
+    .select('id,telegram_chat_id,telegram_enabled')
+    .in('id', userIds);
+  const profileById = new Map((profiles ?? []).map((p) => [p.id, p]));
+
+  let sent = 0;
+  const now = new Date().toISOString();
+  for (const h of fresh) {
+    const profile = profileById.get(h.f.user_id);
+    const wantsTelegram = h.f.telegram_enabled && profile?.telegram_chat_id && profile.telegram_enabled !== false;
+    const text = alertText(h.m, h.f.name, h.reasons);
+    const delivered = wantsTelegram ? await sendTelegram(String(profile!.telegram_chat_id), text) : false;
+    if (delivered) sent++;
+
+    const score = h.m.score ? `${h.m.score[0]}-${h.m.score[1]}` : '-';
+    await db.from('notifications_log').insert([{
+      user_id: h.f.user_id,
+      match_id: String(h.m.id),
+      filter_id: h.f.id,
+      notification_type: wantsTelegram ? 'telegram' : 'pick',
+      title: h.f.name,
+      message: `${h.m.home} ${score} ${h.m.away} · ${h.m.league} · ${h.m.minute ?? '?'}'`,
+      delivered,
+      read: false,
+      sent_at: now,
+    }]);
+    await db.from('triggered_matches').insert([{
+      user_id: h.f.user_id,
+      match_id: String(h.m.id),
+      filter_id: h.f.id,
+      filter_name: h.f.name,
+      home_team: h.m.home,
+      away_team: h.m.away,
+      league_name: h.m.league,
+      triggered_at: now,
+      match_time: h.m.minute ?? 0,
+      score_home: h.m.score?.[0] ?? 0,
+      score_away: h.m.score?.[1] ?? 0,
+      match_status: 'LIVE',
+    }]).then(({ error }: any) => { if (error) console.error('[scan] pick not saved:', error.message); });
+    await db.from('matches_history').insert([{
+      filter_id: h.f.id,
+      user_id: h.f.user_id,
+      match_id: String(h.m.id),
+      league_name: h.m.league,
+      home_team: h.m.home,
+      away_team: h.m.away,
+      match_time: String(h.m.minute ?? ''),
+      score_home: h.m.score?.[0] ?? null,
+      score_away: h.m.score?.[1] ?? null,
+      statistics: h.m.stats,
+      picked_at: now,
+      match_date: h.m.kickoff,
+    }]).then(() => undefined, () => undefined);
+    await db.from('filters')
+      .update({ last_triggered: now, trigger_count: (h.f.trigger_count ?? 0) + 1 })
+      .eq('id', h.f.id)
+      .then(() => undefined, () => undefined);
+    h.f.trigger_count = (h.f.trigger_count ?? 0) + 1;
+  }
+
+  return NextResponse.json({ ok: true, live: live.length, filters: filters.length, picks: fresh.length, telegram: sent, settled });
 }
 
-// Vercel Cron Jobs use GET by default. POST alias for manual testing.
 export const POST = GET;
