@@ -254,6 +254,15 @@ export function evaluateConditions(match: MatchRow, conditions: Record<string, a
       continue;
     }
 
+    if (key === 'leagues') {
+      const inc: number[] = Array.isArray(raw.include) ? raw.include.map(Number) : [];
+      const exc: number[] = Array.isArray(raw.exclude) ? raw.exclude.map(Number) : [];
+      const name = match.league || `League ${match.leagueId}`;
+      if (inc.length) check(inc.includes(match.leagueId), `League: ${name}${inc.includes(match.leagueId) ? '' : ' (not in list)'}`);
+      if (exc.length) check(!exc.includes(match.leagueId), `League: ${name}${exc.includes(match.leagueId) ? ' (excluded)' : ''}`);
+      continue;
+    }
+
     if (key === 'possession') {
       if (!match.stats || match.stats.home.poss === null) { failed.push('Possession: not available'); continue; }
       const hp = match.stats.home.poss;

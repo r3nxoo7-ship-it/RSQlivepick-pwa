@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ChevronDown, X } from 'lucide-react';
 import {
   ODDS_LABELS, PREDICTION_LABELS, RECOMMEND_LABELS, STAT_KEYS, STAT_LABELS,
@@ -80,6 +80,60 @@ function Section({ title, hint, count, children, defaultOpen }: { title: string;
   );
 }
 
+type League = { id: number; name: string; country: string };
+let leagueCache: Promise<League[]> | null = null;
+const loadLeagues = () =>
+  (leagueCache ??= fetch('/api/leagues')
+    .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
+    .then((d) => d.leagues as League[])
+    .catch((e) => { leagueCache = null; throw e; }));
+
+function LeaguePicker({ value, onChange }: { value?: { include?: number[]; exclude?: number[] }; onChange: (v?: { include?: number[]; exclude?: number[] }) => void }) {
+  const [list, setList] = useState<League[] | null>(null);
+  const [error, setError] = useState(false);
+  const [q, setQ] = useState('');
+  useEffect(() => { loadLeagues().then(setList, () => setError(true)); }, []);
+  const byId = useMemo(() => new Map((list ?? []).map((l) => [l.id, l])), [list]);
+  const include = value?.include ?? [];
+  const exclude = value?.exclude ?? [];
+  const label = (id: number) => { const l = byId.get(id); return l ? `${l.name}${l.country ? ` · ${l.country}` : ''}` : `League ${id}`; };
+  const set = (inc: number[], exc: number[]) => onChange(inc.length || exc.length ? { ...(inc.length ? { include: inc } : {}), ...(exc.length ? { exclude: exc } : {}) } : undefined);
+  const add = (id: number, mode: 'include' | 'exclude') =>
+    mode === 'include' ? set([...include.filter((x) => x !== id), id], exclude.filter((x) => x !== id)) : set(include.filter((x) => x !== id), [...exclude.filter((x) => x !== id), id]);
+  const term = q.trim().toLowerCase();
+  const results = term && list ? list.filter((l) => `${l.name} ${l.country}`.toLowerCase().includes(term)).slice(0, 25) : [];
+
+  const chips = (ids: number[], mode: 'include' | 'exclude') => ids.map((id) => (
+    <span key={id} className={`inline-flex items-center gap-1 text-xs px-2 py-1 rounded-full ${mode === 'include' ? 'bg-accent-green/15 text-accent-green' : 'bg-accent-red/15 text-accent-red'}`}>
+      {label(id)}
+      <button type="button" aria-label={`Remove ${label(id)}`} onClick={() => (mode === 'include' ? set(include.filter((x) => x !== id), exclude) : set(include, exclude.filter((x) => x !== id)))}>
+        <X className="w-3 h-3" />
+      </button>
+    </span>
+  ));
+
+  return (
+    <div className="space-y-3">
+      {include.length > 0 && (<div><p className="text-xs text-text-muted mb-1">Only these leagues</p><div className="flex flex-wrap gap-1.5">{chips(include, 'include')}</div></div>)}
+      {exclude.length > 0 && (<div><p className="text-xs text-text-muted mb-1">Never these leagues</p><div className="flex flex-wrap gap-1.5">{chips(exclude, 'exclude')}</div></div>)}
+      <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={error ? 'League list not available right now' : list ? 'Search a league or country…' : 'Loading leagues…'} disabled={!list} aria-label="Search leagues" className="input-field !py-1.5 text-sm w-full" />
+      {results.length > 0 && (
+        <ul className="max-h-60 overflow-y-auto divide-y divide-white/5 rounded-lg border border-white/10">
+          {results.map((l) => (
+            <li key={l.id} className="flex items-center justify-between gap-2 px-3 py-2 text-sm">
+              <span className="min-w-0 truncate">{l.name}<span className="text-text-muted"> · {l.country}</span></span>
+              <span className="flex gap-1 shrink-0">
+                <button type="button" onClick={() => add(l.id, 'include')} className={`chip ${include.includes(l.id) ? 'chip-on' : ''}`}>Only</button>
+                <button type="button" onClick={() => add(l.id, 'exclude')} className={`chip ${exclude.includes(l.id) ? 'chip-on' : ''}`}>Exclude</button>
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 export default function ConditionEditor({ value, onChange }: { value: Conditions; onChange: (c: Conditions) => void }) {
   const c = value;
   const statCount = STAT_KEYS.filter((k) => c[k]).length;
@@ -116,6 +170,13 @@ export default function ConditionEditor({ value, onChange }: { value: Conditions
             <NumInput value={c.match_time?.max} onChange={(v) => update(['match_time'], 'max', v)} placeholder="90" label="To minute" />
           </label>
         </div>
+      </Section>
+
+      <Section title="Leagues" hint="Fire only in chosen leagues, or never in some" count={(c.leagues?.include?.length ?? 0) + (c.leagues?.exclude?.length ?? 0)}>
+        <LeaguePicker
+          value={c.leagues}
+          onChange={(v) => { const next = structuredClone(c); if (v) next.leagues = v; else delete next.leagues; onChange(next); }}
+        />
       </Section>
 
       <Section title="Score" hint="Goals, difference or an exact score" count={scoreCount}>

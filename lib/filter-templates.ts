@@ -24,8 +24,29 @@ export const CATEGORY_LABELS: Record<TemplateCategory, string> = {
   model: 'Model & odds',
 };
 
+/** Leagues where picks between 50' and 59' were followed by a goal most often in your history. */
+export const GOAL_MACHINE_LEAGUES = [96, 5, 94, 4, 100, 10, 2, 7, 8, 13, 24, 26, 85, 58];
+
 export const FILTER_TEMPLATES: FilterTemplate[] = [
   // ---------------------------------------------------------------- goals
+  {
+    id: 'goal-machine',
+    name: '🎯 Goal Machine',
+    description: "Minute 50–59, a strong-scoring league and already 2+ goals. Built from your 34,000 rated picks: matches like this got another goal most often.",
+    bet: 'Next goal / over (current goals + 0.5)',
+    category: 'goals',
+    conditions: { match_time: { min: 50, max: 59 }, score: { total_goals: { min: 2 } }, leagues: { include: GOAL_MACHINE_LEAGUES } },
+    basedOn: "Your history: 85% (2+ goals already) and 82.5% (any score) in these leagues at 50–59'; 9/9 on recent matches",
+  },
+  {
+    id: 'goal-machine-wide',
+    name: '🎯 Goal Machine (wider)',
+    description: "Same leagues, any score, minute 50–74. Fires more often, a little less accurate.",
+    bet: 'Next goal / over (current goals + 0.5)',
+    category: 'goals',
+    conditions: { match_time: { min: 50, max: 74 }, leagues: { include: GOAL_MACHINE_LEAGUES } },
+    basedOn: "Your history: 77% in these leagues at 50–74'; 18/20 on recent matches",
+  },
   {
     id: 'nil-nil-pressure',
     name: "0-0 with pressure after 60'",

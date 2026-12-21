@@ -237,6 +237,13 @@ export function normalizeConditions(input: Conditions | null | undefined): Norma
       continue;
     }
 
+    if (key === 'leagues') {
+      const ids = (v: unknown) => (Array.isArray(v) ? [...new Set(v.map(Number).filter((n) => Number.isInteger(n) && n > 0))] : []);
+      const include = ids(raw?.include), exclude = ids(raw?.exclude);
+      if (include.length || exclude.length) out.leagues = { ...(include.length ? { include } : {}), ...(exclude.length ? { exclude } : {}) };
+      continue;
+    }
+
     if (key === 'trends' || key === 'attacks') {
       problems.push(`"${key}" is not provided by the data source; removed.`);
       continue;
@@ -311,6 +318,8 @@ export function describeConditions(input: Conditions | null | undefined): string
     if (c.pressure.home) parts.push(`Home pressure ${fmt(c.pressure.home)}`);
     if (c.pressure.away) parts.push(`Away pressure ${fmt(c.pressure.away)}`);
   }
+  if (c.leagues?.include?.length) parts.push(`Only ${c.leagues.include.length} chosen league${c.leagues.include.length === 1 ? '' : 's'}`);
+  if (c.leagues?.exclude?.length) parts.push(`Excludes ${c.leagues.exclude.length} league${c.leagues.exclude.length === 1 ? '' : 's'}`);
   if (c.pre_match_odds) for (const [k, r] of Object.entries(c.pre_match_odds)) parts.push(`${ODDS_LABELS[k] ?? k} odds ${fmt(r as Range)}`);
   if (c.odds) parts.push(`Favourite odds ${fmt(c.odds)}`);
   if (c.ml_predictions) {
