@@ -8,10 +8,10 @@ import type { MatchRow } from '@/lib/match-types';
 // (cron-job.org), so alerts arrive even when nobody has the app open.
 // Vercel Hobby crons run only once a day, which is why it is triggered externally.
 export const dynamic = 'force-dynamic';
-export const maxDuration = 30;
+export const maxDuration = 60;
 
 const MAX_SENDS_PER_RUN = 60;
-const MAX_SETTLE_PER_RUN = 15;
+const MAX_SETTLE_PER_RUN = 8;
 
 type Db = any; // service-role Supabase client
 
@@ -167,42 +167,59 @@ export async function GET(request: NextRequest) {
     .in('id', userIds);
   const profileById = new Map((profiles ?? []).map((p) => [p.id, p]));
 
-  let sent = 0;
+  // Send Telegram messages a few at a time, then save everything in a handful of bulk writes,
+  // so a run with many picks still finishes in a few seconds.
   const now = new Date().toISOString();
-  for (const h of fresh) {
+  const delivered: boolean[] = new Array(fresh.length).fill(false);
+  const wants = fresh.map((h) => {
     const profile = profileById.get(h.f.user_id);
-    const wantsTelegram = h.f.telegram_enabled && profile?.telegram_chat_id && profile.telegram_enabled !== false;
-    const text = alertText(h.m, h.f.name, h.reasons);
-    const delivered = wantsTelegram ? await sendTelegram(String(profile!.telegram_chat_id), text) : false;
-    if (delivered) sent++;
+    return h.f.telegram_enabled && profile?.telegram_chat_id && profile.telegram_enabled !== false ? String(profile.telegram_chat_id) : null;
+  });
+  let next = 0;
+  await Promise.all(Array.from({ length: 6 }, async () => {
+    while (next < fresh.length) {
+      const k = next++;
+      const chat = wants[k];
+      if (chat) delivered[k] = await sendTelegram(chat, alertText(fresh[k].m, fresh[k].f.name, fresh[k].reasons));
+    }
+  }));
+  const sent = delivered.filter(Boolean).length;
 
-    const score = h.m.score ? `${h.m.score[0]}-${h.m.score[1]}` : '-';
-    await db.from('notifications_log').insert([{
+  const picks = fresh.map((h) => ({
+    user_id: h.f.user_id,
+    match_id: String(h.m.id),
+    filter_id: h.f.id,
+    filter_name: h.f.name,
+    home_team: h.m.home,
+    away_team: h.m.away,
+    league_name: h.m.league,
+    triggered_at: now,
+    match_time: h.m.minute ?? 0,
+    score_home: h.m.score?.[0] ?? 0,
+    score_away: h.m.score?.[1] ?? 0,
+    match_status: 'LIVE',
+  }));
+  const counts = new Map<string, { f: (typeof filters)[number]; n: number }>();
+  fresh.forEach((h) => {
+    const c = counts.get(h.f.id) ?? { f: h.f, n: 0 };
+    c.n++;
+    counts.set(h.f.id, c);
+  });
+
+  const results = await Promise.allSettled([
+    db.from('triggered_matches').insert(picks),
+    db.from('notifications_log').insert(fresh.map((h, k) => ({
       user_id: h.f.user_id,
       match_id: String(h.m.id),
       filter_id: h.f.id,
-      notification_type: wantsTelegram ? 'telegram' : 'pick',
+      notification_type: wants[k] ? 'telegram' : 'pick',
       title: h.f.name,
-      message: `${h.m.home} ${score} ${h.m.away} · ${h.m.league} · ${h.m.minute ?? '?'}'`,
-      delivered,
+      message: `${h.m.home} ${h.m.score ? h.m.score.join('-') : '-'} ${h.m.away} · ${h.m.league} · ${h.m.minute ?? '?'}'`,
+      delivered: delivered[k],
       read: false,
       sent_at: now,
-    }]);
-    await db.from('triggered_matches').insert([{
-      user_id: h.f.user_id,
-      match_id: String(h.m.id),
-      filter_id: h.f.id,
-      filter_name: h.f.name,
-      home_team: h.m.home,
-      away_team: h.m.away,
-      league_name: h.m.league,
-      triggered_at: now,
-      match_time: h.m.minute ?? 0,
-      score_home: h.m.score?.[0] ?? 0,
-      score_away: h.m.score?.[1] ?? 0,
-      match_status: 'LIVE',
-    }]).then(({ error }: any) => { if (error) console.error('[scan] pick not saved:', error.message); });
-    await db.from('matches_history').insert([{
+    }))),
+    db.from('matches_history').insert(fresh.map((h) => ({
       filter_id: h.f.id,
       user_id: h.f.user_id,
       match_id: String(h.m.id),
@@ -215,15 +232,15 @@ export async function GET(request: NextRequest) {
       statistics: h.m.stats,
       picked_at: now,
       match_date: h.m.kickoff,
-    }]).then(() => undefined, () => undefined);
-    await db.from('filters')
-      .update({ last_triggered: now, trigger_count: (h.f.trigger_count ?? 0) + 1 })
-      .eq('id', h.f.id)
-      .then(() => undefined, () => undefined);
-    h.f.trigger_count = (h.f.trigger_count ?? 0) + 1;
-  }
+    }))),
+    ...[...counts.values()].map(({ f, n }) =>
+      db.from('filters').update({ last_triggered: now, trigger_count: (f.trigger_count ?? 0) + n }).eq('id', f.id)),
+  ]);
+  const pickSave: any = results[0];
+  const pickError = pickSave.status === 'rejected' ? String(pickSave.reason) : pickSave.value?.error?.message;
+  if (pickError) console.error('[scan] picks not saved:', pickError);
 
-  return NextResponse.json({ ok: true, live: live.length, filters: filters.length, picks: fresh.length, telegram: sent, settled });
+  return NextResponse.json({ ok: !pickError, live: live.length, filters: filters.length, picks: fresh.length, telegram: sent, settled, ...(pickError ? { error: pickError } : {}) });
 }
 
 export const POST = GET;
