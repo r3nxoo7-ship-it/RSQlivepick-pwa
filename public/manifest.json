@@ -2,7 +2,7 @@
   "name": "R$Q - Football Scanner",
   "short_name": "R$Q",
   "description": "Scan live football matches and receive instant notifications",
-  "start_url": "/",
+  "start_url": "/dashboard/live",
   "display": "standalone",
   "background_color": "#0A0E27",
   "theme_color": "#00F5FF",
