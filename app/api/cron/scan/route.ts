@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { getEventResult, getFixtures, getLiveSnapshot, getSubstitutions, loadExtras } from '@/lib/server/bsd';
+import { confidenceEmoji, goalConfidence } from '@/lib/confidence';
 import { evaluateFilter, onlyNeedsData, type Need } from '@/lib/filters/engine';
 import type { MatchRow } from '@/lib/match-types';
 
@@ -105,24 +106,45 @@ function escapeHtml(s: string) {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-function alertText(m: MatchRow, filterName: string, reasons: string[]) {
+/** Which side is more likely to score next: recent pressure first, then xG and shots on target. */
+function likelyScorer(m: MatchRow): 'home' | 'away' | null {
+  const s = m.stats;
+  let lean = m.pressure ?? 0;
+  if (s) lean += 30 * ((s.home.xg ?? 0) - (s.away.xg ?? 0)) + 4 * ((s.home.sot ?? 0) - (s.away.sot ?? 0));
+  return lean >= 8 ? 'home' : lean <= -8 ? 'away' : null;
+}
+
+function alertText(m: MatchRow, filterName: string, origin: string) {
   const score = m.score ? `${m.score[0]}-${m.score[1]}` : '-';
   const s = m.stats;
-  const line = s
+  const side = likelyScorer(m);
+  const team = (name: string, me: 'home' | 'away') => (side === me ? `<b>${escapeHtml(name)}</b> 🔥` : escapeHtml(name));
+  const stats = s
     ? `📊 Corners ${s.home.corners ?? 0}-${s.away.corners ?? 0} · On target ${s.home.sot ?? 0}-${s.away.sot ?? 0} · xG ${(s.home.xg ?? 0).toFixed(2)}-${(s.away.xg ?? 0).toFixed(2)}`
     : '';
+  const share = m.pressure === null ? null : Math.round(Math.min(100, Math.max(0, 50 + m.pressure / 2)));
+  const pressure = share === null ? '' : `📈 Pressure last 10': ${share}% – ${100 - share}%${side ? ` (${side === 'home' ? escapeHtml(m.home) : escapeHtml(m.away)} pushing)` : ' (balanced)'}`;
+  const goals = m.score ? m.score[0] + m.score[1] : 0;
+  const conf = m.status === 'ht' ? goalConfidence(46, goals, m.leagueId) : goalConfidence(m.minute, goals, m.leagueId);
+  const confidence = conf
+    ? `${confidenceEmoji(conf.percent)} <b>${conf.percent}%</b> chance of ${conf.goalsNeeded}+ more goal${conf.goalsNeeded > 1 ? 's' : ''} (your history${conf.leagueAdj ? `, league ${conf.leagueAdj > 0 ? '+' : ''}${conf.leagueAdj}` : ''})`
+    : '';
   return [
-    `🎯 <b>${escapeHtml(filterName)}</b>`,
+    `${/^\p{Extended_Pictographic}/u.test(filterName.trim()) ? '' : '🎯 '}<b>${escapeHtml(filterName.trim())}</b>`,
     '',
-    `⚽ <b>${escapeHtml(m.home)} ${score} ${escapeHtml(m.away)}</b>`,
-    `🏆 ${escapeHtml(m.league)}${m.country ? ` (${escapeHtml(m.country)})` : ''}`,
-    `⏱️ ${m.status === 'ht' ? 'Half-time' : `${m.minute ?? '?'}'`}`,
-    line,
+    `⚽ ${team(m.home, 'home')}  <b>${score}</b>  ${team(m.away, 'away')}`,
+    `🏆 ${escapeHtml(m.league)}${m.country ? ` (${escapeHtml(m.country)})` : ''} · ⏱️ ${m.status === 'ht' ? 'Half-time' : `${m.minute ?? '?'}'`}`,
+    pressure,
+    stats,
     '',
-    ...reasons.slice(0, 6).map((r) => `✅ ${escapeHtml(r)}`),
+    confidence,
+    `<a href="${origin}/dashboard/live?match=${m.id}">Open match in the app →</a>`,
   ]
-    .filter((l, i, arr) => !(l === '' && arr[i - 1] === ''))
-    .join('\n');
+    .filter((l) => l !== null && l !== undefined)
+    .filter((l, i, arr) => !(l === '' && (i === 0 || arr[i - 1] === '')))
+    .filter((l, i, arr) => l !== '' || i < arr.length - 1)
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n');
 }
 
 async function sendTelegram(chatId: string, text: string) {
@@ -226,7 +248,7 @@ export async function GET(request: NextRequest) {
     while (next < fresh.length) {
       const k = next++;
       const chat = wants[k];
-      if (chat) delivered[k] = await sendTelegram(chat, alertText(fresh[k].m, fresh[k].f.name, fresh[k].reasons));
+      if (chat) delivered[k] = await sendTelegram(chat, alertText(fresh[k].m, fresh[k].f.name, request.nextUrl.origin));
     }
   }));
   const sent = delivered.filter(Boolean).length;

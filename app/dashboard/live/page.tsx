@@ -108,13 +108,19 @@ export default function LivePage() {
   const [fixturesLoading, setFixturesLoading] = useState(false);
   const [fixturesError, setFixturesError] = useState<string | null>(null);
 
+  // ---- ?view=upcoming | ended | picks | live (links from the menu and notifications)
+  useEffect(() => {
+    const v = new URLSearchParams(window.location.search).get('view');
+    if (v === 'live' || v === 'upcoming' || v === 'ended' || v === 'picks') setView(v);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // ---- user filters + pick history
   useEffect(() => {
     const user = authHelpers.getCurrentUser();
     if (!user) return;
     dbHelpers.getUserFilters(user.id).then(setFilters);
     dbHelpers.getPicks(150).then(setHistory);
-    if (new URLSearchParams(window.location.search).get('view') === 'picks') setView('picks');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -394,7 +400,7 @@ export default function LivePage() {
             changes={changes}
             pins={pins}
             picks={pickCounts}
-            onOpen={setOpen}
+            onOpen={(m) => m.source !== 'espn' && setOpen(m)}
             onPin={togglePin}
             showStats={(view === 'live' || view === 'picks' || view === 'ended') && !compact}
           />
