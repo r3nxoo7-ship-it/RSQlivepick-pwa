@@ -9,11 +9,12 @@
 // substitutions) is reported in `needs`, so the server can load it and re-check.
 
 import type { MatchRow, SideStats } from '@/lib/match-types';
+import { FORM_FIELDS, type FormKey } from '@/lib/form';
 
 type Range = { min?: number; max?: number; exact?: number };
 type Side = 'home' | 'away' | 'total';
 
-export type Need = 'odds' | 'prediction' | 'subs';
+export type Need = 'odds' | 'prediction' | 'subs' | 'form';
 
 export interface FilterLike {
   id: string;
@@ -258,6 +259,26 @@ export function evaluateConditions(match: MatchRow, conditions: Record<string, a
     }
 
     if (key === 'outcome') continue; // how picks are judged afterwards; not a live condition
+    if (key === 'prematch') continue; // when to alert before kick-off; handled by the scanner
+
+    if (key === 'form') {
+      // { btts: { home: { min: 8 }, away: { min: 8 } }, ... } = counts in each team's last 10 matches
+      if (!match.form) { needs.add('form'); failed.push('Team form: loading'); continue; }
+      for (const [k, sides] of Object.entries(raw as Record<string, any>)) {
+        const def = FORM_FIELDS[k as FormKey];
+        if (!def) { failed.push(`Form "${k}": not supported`); continue; }
+        for (const side of ['home', 'away'] as const) {
+          const r = asRange(sides?.[side]);
+          if (!r) continue;
+          const f = match.form[side];
+          const team = side === 'home' ? 'Home' : 'Away';
+          if (!f) { failed.push(`${team} form: not available`); continue; }
+          const v = f[def.field];
+          check(inRange(v, r), `${team} ${def.label.toLowerCase()} in last ${f.n}: ${v} (${fmtRange(r)})`);
+        }
+      }
+      continue;
+    }
 
     if (key === 'consensus') {
       const min = Number(raw?.min ?? raw);
@@ -383,6 +404,9 @@ export function evaluateFilter(match: MatchRow, filter: FilterLike, ctx: EvalCon
   return evaluateConditions(match, filter.conditions, ctx);
 }
 
+/** Filters that alert before kick-off (from team form, odds, model) instead of during the match. */
+export const isPrematchFilter = (f: FilterLike) => !!f.conditions && f.conditions.prematch != null;
+
 /** Filters that depend on how many other filters agree are checked after all the others. */
 export const isConsensusFilter = (f: FilterLike) => !!f.conditions && f.conditions.consensus != null;
 
@@ -394,7 +418,7 @@ export function onlyNeedsData(r: EvalResult) {
 /** Returns filters that match, per match id. Only live matches are considered. */
 export function scanMatches<F extends FilterLike>(matches: MatchRow[], filters: F[]) {
   const hits = new Map<number, { filter: F; result: EvalResult }[]>();
-  const active = filters.filter((f) => f.is_active !== false);
+  const active = filters.filter((f) => f.is_active !== false && !isPrematchFilter(f));
   const base = active.filter((f) => !isConsensusFilter(f));
   const consensus = active.filter(isConsensusFilter);
   for (const m of matches) {

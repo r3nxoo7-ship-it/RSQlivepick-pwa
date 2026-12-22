@@ -5,6 +5,7 @@ import { X, RefreshCw } from 'lucide-react';
 import type { MatchDetail, MatchRow, SideStats } from '@/lib/match-types';
 import type { EvalResult } from '@/lib/filters/engine';
 import { MomentumChart, XgChart, type MomentumMarker } from './Momentum';
+import FormPanel from './FormPanel';
 import { minuteLabel } from './MatchList';
 
 const ROWS: { label: string; get: (s: SideStats) => number | null; fmt?: (n: number) => string }[] = [
@@ -59,7 +60,7 @@ function StatsTable({ home, away }: { home: SideStats; away: SideStats }) {
   );
 }
 
-type Tab = 'momentum' | 'stats' | 'odds' | 'timeline' | 'h2h' | 'filters';
+type Tab = 'momentum' | 'stats' | 'odds' | 'timeline' | 'h2h' | 'form' | 'filters';
 
 export default function MatchDetailSheet({
   match, onClose, filterHits,
@@ -71,7 +72,7 @@ export default function MatchDetailSheet({
   const [detail, setDetail] = useState<MatchDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [tab, setTab] = useState<Tab>('momentum');
+  const [tab, setTab] = useState<Tab>(match.status === 'upcoming' && match.homeId ? 'form' : 'momentum');
   const [half, setHalf] = useState<'all' | 'first' | 'second'>('all');
 
   const load = async () => {
@@ -106,12 +107,16 @@ export default function MatchDetailSheet({
   const stats =
     half === 'first' ? detail?.halves.first : half === 'second' ? detail?.halves.second : detail?.match.stats ?? match.stats;
 
+  const formTab = m.homeId && m.awayId ? [{ id: 'form' as Tab, label: 'Form' }] : [];
+  const upcoming = m.status === 'upcoming';
   const tabs: { id: Tab; label: string }[] = [
+    ...(upcoming ? formTab : []),
     { id: 'momentum', label: 'Momentum' },
     { id: 'stats', label: 'Stats' },
     { id: 'odds', label: 'Odds & model' },
     { id: 'timeline', label: 'Timeline' },
     { id: 'h2h', label: 'H2H' },
+    ...(upcoming ? [] : formTab),
     ...(filterHits && filterHits.length ? [{ id: 'filters' as Tab, label: `Filters (${filterHits.length})` }] : []),
   ];
 
@@ -244,6 +249,10 @@ export default function MatchDetailSheet({
                 );
               })}
             </ul>
+          )}
+
+          {tab === 'form' && m.homeId && m.awayId && (
+            <FormPanel homeId={m.homeId} awayId={m.awayId} home={m.home} away={m.away} />
           )}
 
           {tab === 'h2h' && (

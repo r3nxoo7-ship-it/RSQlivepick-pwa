@@ -6,6 +6,7 @@ import {
   ODDS_LABELS, PREDICTION_LABELS, RECOMMEND_LABELS, STAT_KEYS, STAT_LABELS,
   type Conditions, type Range, type StatKey,
 } from '@/lib/filters/normalize';
+import { FORM_FIELDS, type FormKey } from '@/lib/form';
 
 // Edits a canonical conditions object (see lib/filters/normalize.ts).
 
@@ -177,6 +178,50 @@ export default function ConditionEditor({ value, onChange }: { value: Conditions
           <label className="text-xs text-text-muted">To minute
             <NumInput value={c.match_time?.max} onChange={(v) => update(['match_time'], 'max', v)} placeholder="90" label="To minute" />
           </label>
+        </div>
+      </Section>
+
+      <Section title="Pre-match alert" hint="Alert before kick-off instead of during the match. Use with Team form, odds or model conditions" count={c.prematch ? 1 : 0}>
+        <label className="flex items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            checked={!!c.prematch}
+            onChange={(e) => {
+              const next = structuredClone(c);
+              if (e.target.checked) next.prematch = { minutes_before: 120 };
+              else delete next.prematch;
+              onChange(next);
+            }}
+          />
+          Send this alert before kick-off
+        </label>
+        {c.prematch && (
+          <div className="mt-3 flex items-center gap-2 text-sm">
+            <div className="w-24">
+              <NumInput
+                value={c.prematch.minutes_before}
+                onChange={(v) => onChange({ ...structuredClone(c), prematch: { minutes_before: v ?? 120 } })}
+                placeholder="120"
+                label="Minutes before kick-off"
+              />
+            </div>
+            <span className="text-text-muted">minutes before kick-off (15–720)</span>
+          </div>
+        )}
+        <p className="text-xs text-text-muted mt-2">Live-only conditions (minute, score, corners, shots…) can&apos;t match before kick-off; leave them empty in a pre-match filter.</p>
+      </Section>
+
+      <Section title="Team form — last 10 games" hint="How many of each team's last 10 matches had this (all competitions)" count={c.form ? Object.keys(c.form).length : 0}>
+        <div className="space-y-2">
+          <div className="grid grid-cols-[1fr_5rem_5rem] gap-2 text-[11px] text-text-muted"><span /><span>Home team</span><span>Away team</span></div>
+          {(Object.keys(FORM_FIELDS) as FormKey[]).map((k) => (
+            <div key={k} className="grid grid-cols-[1fr_5rem_5rem] gap-2 items-center">
+              <span className="text-sm text-text-secondary">{FORM_FIELDS[k].label}</span>
+              <NumInput value={c.form?.[k]?.home?.min} onChange={(v) => update(['form', k, 'home'], 'min', v)} placeholder="min" label={`Home ${FORM_FIELDS[k].label} at least`} />
+              <NumInput value={c.form?.[k]?.away?.min} onChange={(v) => update(['form', k, 'away'], 'min', v)} placeholder="min" label={`Away ${FORM_FIELDS[k].label} at least`} />
+            </div>
+          ))}
+          <p className="text-xs text-text-muted">Example: Both teams scored, home 8 and away 8 = both sides saw BTTS in at least 8 of their last 10.</p>
         </div>
       </Section>
 

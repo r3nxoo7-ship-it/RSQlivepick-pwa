@@ -270,15 +270,24 @@ export default function LivePage() {
     if (id) setOpenFromUrl(id);
   }, []);
   useEffect(() => {
-    if (!openFromUrl || !matches.length) return;
-    const m = matches.find((x) => x.id === openFromUrl);
-    if (m) setOpen(m);
-    else setView('picks'); // match already finished: show the pick history instead
+    if (!openFromUrl || !data) return;
+    const id = openFromUrl;
     setOpenFromUrl(null);
     const url = new URL(window.location.href);
     url.searchParams.delete('match');
     window.history.replaceState(null, '', url.pathname + url.search);
-  }, [openFromUrl, matches]);
+    const m = matches.find((x) => x.id === id);
+    if (m) { setOpen(m); return; }
+    // not live (e.g. a pre-match alert): load the match itself
+    fetch(`/api/match/${id}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.match && d.match.status !== 'finished') setOpen(d.match);
+        else setView('picks'); // already finished: show the pick history instead
+      })
+      .catch(() => setView('picks'));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openFromUrl, data]);
 
   const pickGroups = useMemo(() => groupPicks(history), [history]);
   const openLive = open ? matches.find((m) => m.id === open.id) ?? open : null;
