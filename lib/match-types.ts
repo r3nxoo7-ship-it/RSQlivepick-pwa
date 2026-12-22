@@ -73,6 +73,8 @@ export interface MatchRow {
   prediction: MatchPrediction | null;
   /** Substitutions made; only filled by the server scanner when a filter needs it. */
   subs?: { home: number; away: number } | null;
+  /** Where the row comes from; ESPN rows are listing-only (no stats or detail page). */
+  source?: 'bsd' | 'espn';
 }
 
 export interface LiveSnapshot {

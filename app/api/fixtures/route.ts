@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getFixtures } from '@/lib/server/bsd';
+import { withEspnFixtures } from '@/lib/server/espn';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 20;
@@ -18,7 +19,10 @@ export async function GET(request: NextRequest) {
   }
 
   try {
-    const matches = await getFixtures(from, to);
+    // ESPN fills in competitions the main provider lacks, and keeps the list alive if it is down
+    const main = await getFixtures(from, to).catch((e) => { console.error('fixtures (main) error', e); return null; });
+    const matches = await withEspnFixtures(main ?? [], from, to);
+    if (!main && !matches.length) throw new Error('both sources failed');
     const today = new Date().toISOString().slice(0, 10);
     const ttl = from <= today && to >= today ? 120 : 1800;
     return NextResponse.json(
