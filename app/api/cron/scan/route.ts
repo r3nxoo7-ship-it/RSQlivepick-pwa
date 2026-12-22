@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
-import { getEventResult, getFixtures, getLiveSnapshot, getSubstitutions, loadExtras } from '@/lib/server/bsd';
+import { extrasFor, getEventResult, getFixtures, getLiveSnapshot, getSubstitutions, getTeamForm, loadExtras } from '@/lib/server/bsd';
 import { confidenceEmoji, goalConfidence, judgeRuleOf, likelyScorer, pickOutcome } from '@/lib/confidence';
-import { evaluateFilter, isConsensusFilter, onlyNeedsData, type Need } from '@/lib/filters/engine';
+import { evaluateFilter, isConsensusFilter, isPrematchFilter, onlyNeedsData, type FilterLike, type Need } from '@/lib/filters/engine';
+import { formLetters, type TeamForm } from '@/lib/form';
 import type { MatchRow } from '@/lib/match-types';
 
 // Server-side scanner: runs every 1–2 minutes from an external free scheduler
@@ -21,6 +22,8 @@ type Db = any; // service-role Supabase client
  * from 50' on with 1+. Under-filters are left for you. Automatic ratings have no feedback_at
  * (your own votes always do) and can be changed in the app at any time.
  */
+const slimForm = (f: TeamForm | null) => (f ? { n: f.n, w: f.w, d: f.d, l: f.l, btts: f.btts, o15: f.o15, o25: f.o25, o35: f.o35, scored: f.scored, conceded: f.conceded, goal1h: f.goal1h, gf: f.gf, ga: f.ga } : null);
+
 /** What the match looked like when the alert fired: odds and the main live numbers. */
 function pickSnapshot(m: MatchRow) {
   const st = m.stats;
@@ -35,6 +38,7 @@ function pickSnapshot(m: MatchRow) {
     xg: both('xg'), sot: both('sot'), shots: both('shots'), corners: both('corners'),
     da: both('finalThird'), box: both('shotsInBox'), poss: both('poss'), red: both('rc'),
     mom: m.momentum ? m.momentum.slice(-20).map((v) => Math.round(v)) : null, // last 20 minutes of momentum
+    form: m.form ? { home: slimForm(m.form.home), away: slimForm(m.form.away) } : undefined,
   };
 }
 
@@ -169,6 +173,87 @@ function escapeHtml(s: string) {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
+// ---------------------------------------------------------------- pre-match
+
+/**
+ * Upcoming matches whose alert time (kick-off minus the filter's "minutes before") fell in the last
+ * 10 minutes. The scanner runs this pass once every 10 minutes, so each match is checked about once.
+ * Cheap conditions (leagues, odds, model) are checked first; team form costs 2 requests and is
+ * loaded only for matches that pass everything else. `wide` (dry runs) checks the whole window.
+ */
+async function prematchScan<F extends FilterLike>(filters: F[], wide: boolean) {
+  const now = Date.now();
+  const day = (o: number) => new Date(now + o * 86_400_000).toISOString().slice(0, 10);
+  const rows = await getFixtures(day(0), day(1)).catch(() => [] as MatchRow[]);
+  const forms = new Map<number, MatchRow['form']>();
+  const hits: { m: MatchRow; f: F; reasons: string[]; pre: true }[] = [];
+  let loads = 0;
+  for (const f of filters) {
+    const before = Number(f.conditions?.prematch?.minutes_before ?? 120) * 60_000;
+    const span = wide ? before : 10 * 60_000;
+    for (const row of rows) {
+      if (row.status !== 'upcoming' || !row.homeId || !row.awayId) continue;
+      const kickoff = Date.parse(row.kickoff);
+      const alertAt = kickoff - before;
+      if (!(alertAt <= now && alertAt > now - span && kickoff > now)) continue;
+      let m: MatchRow = { ...row, ...extrasFor(row.id), form: forms.get(row.id) };
+      let r = evaluateFilter(m, f);
+      if (!r.ok && onlyNeedsData(r) && loads < 40) {
+        loads++;
+        const kinds = (['odds', 'prediction'] as const).filter((k) => r.needs.includes(k));
+        if (kinds.length) await loadExtras(row.id, [...kinds]);
+        if (r.needs.includes('form') && !m.form) {
+          const [home, away] = await Promise.all([getTeamForm(row.homeId), getTeamForm(row.awayId)]);
+          forms.set(row.id, { home, away });
+        }
+        m = { ...m, ...extrasFor(row.id), form: forms.get(row.id) };
+        r = evaluateFilter(m, f);
+      }
+      if (r.ok) {
+        // odds and model for the alert message (1 request, cached)
+        if (!m.odds || !m.prediction) { await loadExtras(row.id, ['odds', 'prediction']); m = { ...m, ...extrasFor(row.id) }; }
+        hits.push({ m, f, reasons: r.matched, pre: true });
+      }
+    }
+  }
+  return hits;
+}
+
+const KICKOFF_TZ = 'Europe/Bucharest';
+
+function formLine(name: string, f: TeamForm | null | undefined) {
+  if (!f) return `${escapeHtml(name)}: no recent matches`;
+  const pct = (x: number) => `${x}/${f.n}`;
+  return `<b>${escapeHtml(name)}</b>  ${formLetters(f).join('')}\n   BTTS ${pct(f.btts)} · O2.5 ${pct(f.o25)} · O1.5 ${pct(f.o15)} · scored ${pct(f.scored)} · goals ${f.gf}-${f.ga}`;
+}
+
+function prematchText(m: MatchRow, filterName: string, origin: string) {
+  const ko = new Date(m.kickoff);
+  const mins = Math.max(0, Math.round((ko.getTime() - Date.now()) / 60_000));
+  const inTxt = mins >= 60 ? `${Math.floor(mins / 60)} h${mins % 60 ? ` ${mins % 60} min` : ''}` : `${mins} min`;
+  const time = ko.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: KICKOFF_TZ });
+  const o = m.odds;
+  const odd = (label: string, v: number | null | undefined) => (v ? `${label} <b>${v.toFixed(2)}</b>` : null);
+  const odds = o ? [odd('1', o.home), odd('X', o.draw), odd('2', o.away), odd('O2.5', o.o25), odd('BTTS', o.bttsYes)].filter(Boolean).join(' · ') : '';
+  const p = m.prediction;
+  const model = p ? [p.pO25 != null ? `O2.5 ${Math.round(p.pO25)}%` : null, p.pBtts != null ? `BTTS ${Math.round(p.pBtts)}%` : null, p.pHome != null ? `1X2 ${Math.round(p.pHome)}/${Math.round(p.pDraw ?? 0)}/${Math.round(p.pAway ?? 0)}%` : null].filter(Boolean).join(' · ') : '';
+  return [
+    `${/^\p{Extended_Pictographic}/u.test(filterName.trim()) ? '' : '📅 '}<b>${escapeHtml(filterName.trim())}</b>`,
+    '',
+    `⚽ <b>${escapeHtml(m.home)}</b> vs <b>${escapeHtml(m.away)}</b>`,
+    `🏆 ${escapeHtml(m.league)}${m.country ? ` (${escapeHtml(m.country)})` : ''}`,
+    `🕒 Kick-off ${time} (in ${inTxt})`,
+    '',
+    '📋 Last 10 matches',
+    formLine(m.home, m.form?.home),
+    formLine(m.away, m.form?.away),
+    odds ? `\n💰 ${odds}` : null,
+    model ? `🤖 Model: ${model}` : null,
+    '',
+    `<a href="${origin}/dashboard/live?view=upcoming&match=${m.id}">Open in the app →</a>`,
+  ].filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n');
+}
+
 function alertText(m: MatchRow, filterName: string, origin: string, agreement?: string) {
   const score = m.score ? `${m.score[0]}-${m.score[1]}` : '-';
   const s = m.stats;
@@ -239,13 +324,20 @@ export async function GET(request: NextRequest) {
   // ?dry=1 shows what would fire without sending or saving anything.
   const dry = request.nextUrl.searchParams.get('dry') === '1';
   const settled = dry ? 0 : await settlePicks(db, new Set(snapshot.matches.map((m) => String(m.id))));
-  if (!filters?.length || !live.length) {
+  // Pre-match filters: once every 10 minutes (the cron runs every 2), or on demand with ?prematch=1.
+  const prematchFilters = (filters ?? []).filter(isPrematchFilter);
+  const forcePre = request.nextUrl.searchParams.get('prematch') === '1';
+  const preHits = prematchFilters.length && (forcePre || new Date().getUTCMinutes() % 10 < 2)
+    ? await prematchScan(prematchFilters, forcePre && dry)
+    : [];
+  if (!filters?.length || (!live.length && !preHits.length)) {
     return NextResponse.json({ ok: true, live: snapshot.matches.length, filters: filters?.length ?? 0, picks: 0, settled });
   }
 
-  const hits: { m: MatchRow; f: (typeof filters)[number]; reasons: string[] }[] = [];
-  const baseFilters = filters.filter((f) => !isConsensusFilter(f));
-  const consensusFilters = filters.filter(isConsensusFilter);
+  const hits: { m: MatchRow; f: (typeof filters)[number]; reasons: string[]; pre?: boolean }[] = [...preHits];
+  const liveFilters = filters.filter((f) => !isPrematchFilter(f));
+  const baseFilters = liveFilters.filter((f) => !isConsensusFilter(f));
+  const consensusFilters = liveFilters.filter(isConsensusFilter);
   let extraLoads = 0;
   for (const original of live) {
     let m: MatchRow = original;
@@ -270,7 +362,7 @@ export async function GET(request: NextRequest) {
   }
 
   // Picks already recorded for these matches: used to skip repeats, and to count agreement.
-  const matchIds = consensusFilters.length ? live.map((m) => String(m.id)) : [...new Set(hits.map((h) => String(h.m.id)))];
+  const matchIds = [...new Set([...(consensusFilters.length ? live.map((m) => String(m.id)) : []), ...hits.map((h) => String(h.m.id))])];
   const { data: existing } = matchIds.length
     ? await db.from('triggered_matches').select('user_id,filter_id,match_id,triggered_at').in('match_id', matchIds)
     : { data: [] as any[] };
@@ -305,7 +397,8 @@ export async function GET(request: NextRequest) {
   if (dry) {
     return NextResponse.json({
       ok: true, dry: true, live: live.length, filters: filters.length, picks: fresh.length,
-      wouldSend: fresh.map((h) => ({ filter: h.f.name, match: `${h.m.home} - ${h.m.away}`, minute: h.m.minute, reasons: h.reasons })),
+      wouldSend: fresh.map((h) => ({ filter: h.f.name, match: `${h.m.home} - ${h.m.away}`, minute: h.pre ? `kick-off ${h.m.kickoff}` : h.m.minute, reasons: h.reasons })),
+      ...(request.nextUrl.searchParams.get('text') === '1' ? { text: fresh.map((h) => (h.pre ? prematchText(h.m, h.f.name, request.nextUrl.origin) : alertText(h.m, h.f.name, request.nextUrl.origin))) } : {}),
     });
   }
 
@@ -329,7 +422,9 @@ export async function GET(request: NextRequest) {
     while (next < fresh.length) {
       const k = next++;
       const chat = wants[k];
-      if (chat) delivered[k] = await sendTelegram(chat, alertText(fresh[k].m, fresh[k].f.name, request.nextUrl.origin, fresh[k].reasons.find((r) => r.includes('filters agree'))));
+      if (chat) delivered[k] = await sendTelegram(chat, fresh[k].pre
+        ? prematchText(fresh[k].m, fresh[k].f.name, request.nextUrl.origin)
+        : alertText(fresh[k].m, fresh[k].f.name, request.nextUrl.origin, fresh[k].reasons.find((r) => r.includes('filters agree'))));
     }
   }));
   const sent = delivered.filter(Boolean).length;
@@ -339,7 +434,7 @@ export async function GET(request: NextRequest) {
   if (oddsFor.length) {
     await Promise.all(oddsFor.map((id) => loadExtras(id, ['odds'])));
     const snap = await getLiveSnapshot();
-    for (const h of fresh) if (!h.m.odds) h.m = { ...h.m, odds: snap.matches.find((x) => x.id === h.m.id)?.odds ?? null };
+    for (const h of fresh) if (!h.m.odds) h.m = { ...h.m, odds: snap.matches.find((x) => x.id === h.m.id)?.odds ?? extrasFor(h.m.id).odds };
   }
 
   const picks = fresh.map((h) => ({
@@ -351,7 +446,7 @@ export async function GET(request: NextRequest) {
     away_team: h.m.away,
     league_name: h.m.league,
     triggered_at: now,
-    match_time: h.m.minute ?? 0,
+    match_time: h.pre ? 0 : h.m.minute ?? 0,
     score_home: h.m.score?.[0] ?? 0,
     score_away: h.m.score?.[1] ?? 0,
     match_status: 'LIVE',

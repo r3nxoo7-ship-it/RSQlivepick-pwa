@@ -4,6 +4,7 @@
 import 'server-only';
 import type { WatchItem } from '@/lib/watchlist';
 import { isWomenMatch } from '@/lib/women';
+import { computeForm, type TeamForm } from '@/lib/form';
 
 import {
   EMPTY_SIDE,
@@ -161,6 +162,8 @@ function toRow(e: Json, leagueMap: Map<number, { name: string; country: string }
   const l = leagueMap.get(e.league_id);
   return {
     id: e.id,
+    homeId: num(e.home_team_id) ?? undefined,
+    awayId: num(e.away_team_id) ?? undefined,
     leagueId: e.league_id,
     league: l?.name ?? `League ${e.league_id}`,
     country: l?.country ?? '',
@@ -499,4 +502,25 @@ export async function getWatchlistRaw(oddsFor: number[] = []): Promise<WatchItem
   });
   if (oddsFor.length) await Promise.allSettled(oddsFor.slice(0, 6).map((id) => loadExtras(id, ['odds'])));
   return list.map((w) => ({ ...w, odds: state.odds.get(w.id)?.value ?? null }));
+}
+
+// ---------------------------------------------------------------- team form
+
+/** A team's last 10 finished matches (one request, cached 6 hours). */
+export async function getTeamForm(teamId: number): Promise<TeamForm | null> {
+  return cached(`form:${teamId}`, 6 * 3600_000, async () => {
+    try {
+      const data = await bsd<Json>(`/events/?team_id=${teamId}&status=finished&limit=12`);
+      const list: Json[] = (data.results ?? []).sort((a: Json, b: Json) => String(b.event_date).localeCompare(String(a.event_date)));
+      const f = computeForm(teamId, list);
+      return f.n ? f : null;
+    } catch {
+      return null;
+    }
+  });
+}
+
+/** Odds and prediction already loaded for a match (after loadExtras). */
+export function extrasFor(id: number) {
+  return { odds: state.odds.get(id)?.value ?? null, prediction: state.predictions.get(id)?.value ?? null };
 }

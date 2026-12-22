@@ -3,7 +3,7 @@
 // only after the bet is already decided).
 import type { Conditions } from '@/lib/filters/normalize';
 
-export type TemplateCategory = 'goals' | 'corners' | 'cards' | 'under' | 'model';
+export type TemplateCategory = 'prematch' | 'goals' | 'corners' | 'cards' | 'under' | 'model';
 
 export interface FilterTemplate {
   id: string;
@@ -17,6 +17,7 @@ export interface FilterTemplate {
 }
 
 export const CATEGORY_LABELS: Record<TemplateCategory, string> = {
+  prematch: 'Pre-match (form)',
   goals: 'Goals',
   corners: 'Corners',
   cards: 'Cards',
@@ -32,6 +33,48 @@ export const GOAL_MACHINE_LEAGUES = [96, 5, 94, 4, 100, 10, 2, 7, 8, 13, 24, 26,
 export const WEAK_GOAL_LEAGUES = [12, 54, 32, 33, 31]; // Championship, Eliteserien, Libertadores, Sudamericana, Friendlies (all under 55% at 50–74')
 
 export const FILTER_TEMPLATES: FilterTemplate[] = [
+  // ---------------------------------------------------------------- pre-match (team form, alert before kick-off)
+  {
+    id: 'pre-btts',
+    name: '📅 Both sides score — 8 of 10',
+    description: 'Before kick-off: both teams had BTTS in at least 8 of their last 10 matches. Telegram alert 2 hours before the game.',
+    bet: 'Both teams to score — yes',
+    category: 'prematch',
+    conditions: { prematch: { minutes_before: 120 }, form: { btts: { home: { min: 8 }, away: { min: 8 } } }, outcome: { btts: true } },
+  },
+  {
+    id: 'pre-over25',
+    name: '📅 Over 2.5 form — 7 of 10',
+    description: 'Before kick-off: both teams played Over 2.5 in at least 7 of their last 10. Alert 2 hours before the game.',
+    bet: 'Over 2.5 goals',
+    category: 'prematch',
+    conditions: { prematch: { minutes_before: 120 }, form: { over_25: { home: { min: 7 }, away: { min: 7 } } }, outcome: { final_goals: { min: 3 } } },
+  },
+  {
+    id: 'pre-over15',
+    name: '📅 Goals both ends — Over 1.5',
+    description: 'Both teams scored in 9 of their last 10 and played Over 1.5 in 9 of 10. A safer, lower-odds goals bet.',
+    bet: 'Over 1.5 goals',
+    category: 'prematch',
+    conditions: { prematch: { minutes_before: 120 }, form: { over_15: { home: { min: 9 }, away: { min: 9 } }, scored: { home: { min: 9 }, away: { min: 9 } } }, outcome: { final_goals: { min: 2 } } },
+  },
+  {
+    id: 'pre-1h-goal',
+    name: '📅 First-half goal form',
+    description: 'Both teams saw a goal before half-time in at least 8 of their last 10. Judged on the half-time score.',
+    bet: '1st half over 0.5 goals',
+    category: 'prematch',
+    conditions: { prematch: { minutes_before: 120 }, form: { goal_1h: { home: { min: 8 }, away: { min: 8 } } }, outcome: { final_goals: { min: 1 }, at: 'ht' } },
+  },
+  {
+    id: 'pre-home-fortress',
+    name: '📅 Strong home side vs leaky away',
+    description: 'Home team won 7+ of its last 10; away team conceded in 8+ of its last 10. Judged as a home win.',
+    bet: 'Home win',
+    category: 'prematch',
+    conditions: { prematch: { minutes_before: 120 }, form: { wins: { home: { min: 7 } }, conceded: { away: { min: 8 } } }, outcome: { result: 'H' } },
+  },
+
   // ---------------------------------------------------------------- goals
   {
     id: 'consensus',

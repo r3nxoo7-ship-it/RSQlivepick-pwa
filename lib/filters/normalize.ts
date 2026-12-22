@@ -1,4 +1,5 @@
 import { describeJudge, normalizeJudge } from '@/lib/judge';
+import { FORM_FIELDS, type FormKey } from '@/lib/form';
 // Converts any saved filter shape into one canonical shape, and describes it in English.
 //
 // Canonical shape:
@@ -251,6 +252,27 @@ export function normalizeConditions(input: Conditions | null | undefined): Norma
       continue;
     }
 
+    if (key === 'form') {
+      const form: Record<string, any> = {};
+      for (const [k, sides] of Object.entries((raw ?? {}) as Record<string, any>)) {
+        if (!(k in FORM_FIELDS)) { problems.push(`Unknown form condition "${k}"; removed.`); continue; }
+        const one: Record<string, Range> = {};
+        for (const side of ['home', 'away'] as const) {
+          const r = toRange(sides?.[side]);
+          if (r) one[side] = { ...(r.min !== undefined ? { min: Math.max(0, Math.min(10, Math.round(r.min))) } : {}), ...(r.max !== undefined ? { max: Math.max(0, Math.min(10, Math.round(r.max))) } : {}) };
+        }
+        if (Object.keys(one).length) form[k] = one;
+      }
+      if (Object.keys(form).length) out.form = form;
+      continue;
+    }
+
+    if (key === 'prematch') {
+      const m = Math.round(Number(raw?.minutes_before ?? raw));
+      out.prematch = { minutes_before: Number.isFinite(m) ? Math.max(15, Math.min(720, m)) : 120 };
+      continue;
+    }
+
     if (key === 'leagues') {
       const ids = (v: unknown) => (Array.isArray(v) ? [...new Set(v.map(Number).filter((n) => Number.isInteger(n) && n > 0))] : []);
       const include = ids(raw?.include), exclude = ids(raw?.exclude);
@@ -334,6 +356,18 @@ export function describeConditions(input: Conditions | null | undefined): string
   }
   const judge = normalizeJudge(c.outcome);
   if (judge) parts.push(describeJudge(judge));
+  if (c.prematch) {
+    const m = c.prematch.minutes_before ?? 120;
+    parts.unshift(`Pre-match alert ${m % 60 === 0 ? `${m / 60} h` : `${m} min`} before kick-off`);
+  }
+  if (c.form) {
+    for (const [k, sides] of Object.entries(c.form as Record<string, any>)) {
+      const def = FORM_FIELDS[k as FormKey];
+      if (!def) continue;
+      const bits = (['home', 'away'] as const).filter((s) => sides?.[s]).map((s) => `${s} ${fmt(sides[s])}`);
+      if (bits.length) parts.push(`Last 10 · ${def.label}: ${bits.join(', ')}`);
+    }
+  }
   if (c.consensus?.min) parts.push(`${c.consensus.min}+ of your filters agree`);
   if (c.leagues?.include?.length) parts.push(`Only ${c.leagues.include.length} chosen league${c.leagues.include.length === 1 ? '' : 's'}`);
   if (c.leagues?.exclude?.length) parts.push(`Excludes ${c.leagues.exclude.length} league${c.leagues.exclude.length === 1 ? '' : 's'}`);

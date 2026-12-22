@@ -73,6 +73,11 @@ export interface MatchRow {
   prediction: MatchPrediction | null;
   /** Substitutions made; only filled by the server scanner when a filter needs it. */
   subs?: { home: number; away: number } | null;
+  /** Bzzoiro team ids (for team form). */
+  homeId?: number;
+  awayId?: number;
+  /** Last-10 form of both teams; only filled by the server scanner when a filter needs it. */
+  form?: { home: import('./form').TeamForm | null; away: import('./form').TeamForm | null };
   /** Where the row comes from; ESPN rows are listing-only (no stats or detail page). */
   source?: 'bsd' | 'espn';
 }
