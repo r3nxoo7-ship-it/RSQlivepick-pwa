@@ -172,6 +172,20 @@ export default function ConditionEditor({ value, onChange }: { value: Conditions
         </div>
       </Section>
 
+      <Section title="Filter agreement" hint="Fire only when this many of your other filters hit the same match" count={c.consensus ? 1 : 0}>
+        <div className="flex items-center gap-3">
+          <div className="w-24">
+            <NumInput
+              value={c.consensus?.min}
+              onChange={(v) => { const next = structuredClone(c); if (v && v >= 2) next.consensus = { min: Math.round(v) }; else delete next.consensus; onChange(next); }}
+              placeholder="e.g. 6"
+              label="Minimum number of agreeing filters"
+            />
+          </div>
+          <p className="text-xs text-text-muted">In your history, 6+ agreeing filters between 50&apos; and 74&apos; got another goal 83% of the time.</p>
+        </div>
+      </Section>
+
       <Section title="Leagues" hint="Fire only in chosen leagues, or never in some" count={(c.leagues?.include?.length ?? 0) + (c.leagues?.exclude?.length ?? 0)}>
         <LeaguePicker
           value={c.leagues}

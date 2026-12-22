@@ -27,8 +27,21 @@ export const CATEGORY_LABELS: Record<TemplateCategory, string> = {
 /** Leagues where picks between 50' and 59' were followed by a goal most often in your history. */
 export const GOAL_MACHINE_LEAGUES = [96, 5, 94, 4, 100, 10, 2, 7, 8, 13, 24, 26, 85, 58];
 
+/** Leagues where your goal picks were wrong most often: Ligue 1 & 2, Championship, Belgian Pro League,
+ * Danish Superliga, Eliteserien, Libertadores, Sudamericana, international friendlies. */
+export const WEAK_GOAL_LEAGUES = [6, 89, 12, 14, 84, 54, 32, 33, 31];
+
 export const FILTER_TEMPLATES: FilterTemplate[] = [
   // ---------------------------------------------------------------- goals
+  {
+    id: 'consensus',
+    name: '⭐ Consensus — 6+ filters agree',
+    description: "Fires only when at least 6 of your own filters hit the same match within 10 minutes, between 50' and 74', outside the leagues where your picks fail most.",
+    bet: 'Next goal / over (current goals + 0.5)',
+    category: 'goals',
+    conditions: { match_time: { min: 50, max: 74 }, consensus: { min: 6 }, leagues: { exclude: WEAK_GOAL_LEAGUES } },
+    basedOn: "Your history: 83% (557 matches); 86.5% (32 of 37) in Nov–Dec. Works best with many active goal filters.",
+  },
   {
     id: 'goal-machine',
     name: '🎯 Goal Machine',

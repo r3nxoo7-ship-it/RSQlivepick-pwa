@@ -180,7 +180,10 @@ function timeWindow(c: any): Range & { label: string } {
   return { ...r, label };
 }
 
-export function evaluateConditions(match: MatchRow, conditions: Record<string, any> | null): EvalResult {
+/** Extra facts only the caller knows. `agree` = how many of the user's other filters fire on this match now. */
+export interface EvalContext { agree?: number }
+
+export function evaluateConditions(match: MatchRow, conditions: Record<string, any> | null, ctx: EvalContext = {}): EvalResult {
   const matched: string[] = [];
   const failed: string[] = [];
   const needs = new Set<Need>();
@@ -240,17 +243,25 @@ export function evaluateConditions(match: MatchRow, conditions: Record<string, a
 
     if (key === 'combined') {
       for (const sub of raw.all ?? []) {
-        const r = evaluateConditions(match, sub);
+        const r = evaluateConditions(match, sub, ctx);
         (r.ok ? matched : failed).push(...(r.ok ? r.matched : r.failed));
         r.needs.forEach((n) => needs.add(n));
       }
       if ((raw.any ?? []).length) {
-        const ok = raw.any.some((sub: any) => evaluateConditions(match, sub).ok);
+        const ok = raw.any.some((sub: any) => evaluateConditions(match, sub, ctx).ok);
         check(ok, ok ? 'At least one alternative met' : 'No alternative met');
       }
       for (const sub of raw.none ?? []) {
-        if (evaluateConditions(match, sub).ok) failed.push('An excluded condition is met');
+        if (evaluateConditions(match, sub, ctx).ok) failed.push('An excluded condition is met');
       }
+      continue;
+    }
+
+    if (key === 'consensus') {
+      const min = Number(raw?.min ?? raw);
+      if (!Number.isFinite(min) || min < 1) continue;
+      if (ctx.agree === undefined) { failed.push('Filter agreement: counted when all filters are checked'); continue; }
+      check(ctx.agree >= min, `${ctx.agree} of your filters agree (needs ${min}+)`);
       continue;
     }
 
@@ -365,10 +376,13 @@ export function evaluateConditions(match: MatchRow, conditions: Record<string, a
   return { ok: matched.length > 0 && failed.length === 0, matched, failed, needs: [...needs] };
 }
 
-export function evaluateFilter(match: MatchRow, filter: FilterLike): EvalResult {
+export function evaluateFilter(match: MatchRow, filter: FilterLike, ctx: EvalContext = {}): EvalResult {
   if (filter.is_active === false) return { ok: false, matched: [], failed: ['Filter inactive'], needs: [] };
-  return evaluateConditions(match, filter.conditions);
+  return evaluateConditions(match, filter.conditions, ctx);
 }
+
+/** Filters that depend on how many other filters agree are checked after all the others. */
+export const isConsensusFilter = (f: FilterLike) => !!f.conditions && f.conditions.consensus != null;
 
 /** True when the only failures are data that can still be loaded. */
 export function onlyNeedsData(r: EvalResult) {
@@ -379,16 +393,21 @@ export function onlyNeedsData(r: EvalResult) {
 export function scanMatches<F extends FilterLike>(matches: MatchRow[], filters: F[]) {
   const hits = new Map<number, { filter: F; result: EvalResult }[]>();
   const active = filters.filter((f) => f.is_active !== false);
+  const base = active.filter((f) => !isConsensusFilter(f));
+  const consensus = active.filter(isConsensusFilter);
   for (const m of matches) {
     if (m.status !== 'live' && m.status !== 'ht') continue;
-    for (const f of active) {
+    const list: { filter: F; result: EvalResult }[] = [];
+    for (const f of base) {
       const result = evaluateFilter(m, f);
-      if (result.ok) {
-        const list = hits.get(m.id) ?? [];
-        list.push({ filter: f, result });
-        hits.set(m.id, list);
-      }
+      if (result.ok) list.push({ filter: f, result });
     }
+    const agree = list.length;
+    for (const f of consensus) {
+      const result = evaluateFilter(m, f, { agree });
+      if (result.ok) list.push({ filter: f, result });
+    }
+    if (list.length) hits.set(m.id, list);
   }
   return hits;
 }
