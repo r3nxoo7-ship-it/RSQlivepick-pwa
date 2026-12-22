@@ -21,6 +21,31 @@ type Db = any; // service-role Supabase client
  * from 50' on with 1+. Under-filters are left for you. Automatic ratings have no feedback_at
  * (your own votes always do) and can be changed in the app at any time.
  */
+/** What the match looked like when the alert fired: odds and the main live numbers. */
+function pickSnapshot(m: MatchRow) {
+  const st = m.stats;
+  const both = (k: keyof NonNullable<MatchRow['stats']>['home']) =>
+    st ? [st.home[k] ?? null, st.away[k] ?? null] : null;
+  return {
+    league_id: m.leagueId,
+    ht: m.ht,
+    pressure: m.pressure,
+    odds: m.odds,
+    pred: m.prediction ? { h: m.prediction.pHome, d: m.prediction.pDraw, a: m.prediction.pAway } : null,
+    xg: both('xg'), sot: both('sot'), shots: both('shots'), corners: both('corners'),
+    da: both('finalThird'), box: both('shotsInBox'), poss: both('poss'), red: both('rc'),
+  };
+}
+
+/** Saves picks; if the database has no "snapshot" column yet, saves them without it. */
+async function insertPicks(db: Db, picks: Record<string, unknown>[]) {
+  const res = await db.from('triggered_matches').insert(picks);
+  if (res.error && /snapshot/i.test(res.error.message)) {
+    return db.from('triggered_matches').insert(picks.map(({ snapshot: _s, ...rest }) => rest));
+  }
+  return res;
+}
+
 async function autoRate(db: Db, matchId: string, final: [number, number]) {
   const { data } = await db
     .from('triggered_matches')
@@ -308,6 +333,14 @@ export async function GET(request: NextRequest) {
   }));
   const sent = delivered.filter(Boolean).length;
 
+  // Odds at the moment of the alert, for later "value" analysis: load them for new picks (at most 12 matches a run).
+  const oddsFor = [...new Set(fresh.filter((h) => !h.m.odds).map((h) => h.m.id))].slice(0, 12);
+  if (oddsFor.length) {
+    await Promise.all(oddsFor.map((id) => loadExtras(id, ['odds'])));
+    const snap = await getLiveSnapshot();
+    for (const h of fresh) if (!h.m.odds) h.m = { ...h.m, odds: snap.matches.find((x) => x.id === h.m.id)?.odds ?? null };
+  }
+
   const picks = fresh.map((h) => ({
     user_id: h.f.user_id,
     match_id: String(h.m.id),
@@ -321,6 +354,7 @@ export async function GET(request: NextRequest) {
     score_home: h.m.score?.[0] ?? 0,
     score_away: h.m.score?.[1] ?? 0,
     match_status: 'LIVE',
+    snapshot: pickSnapshot(h.m),
   }));
   const counts = new Map<string, { f: (typeof filters)[number]; n: number }>();
   fresh.forEach((h) => {
@@ -330,7 +364,7 @@ export async function GET(request: NextRequest) {
   });
 
   const results = await Promise.allSettled([
-    db.from('triggered_matches').insert(picks),
+    insertPicks(db, picks),
     db.from('notifications_log').insert(fresh.map((h, k) => ({
       user_id: h.f.user_id,
       match_id: String(h.m.id),
