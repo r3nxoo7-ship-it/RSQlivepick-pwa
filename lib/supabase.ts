@@ -63,6 +63,8 @@ export interface Pick {
   feedback_at?: string | null;
   final_score_home: number | null;
   final_score_away: number | null;
+  ht_score_home?: number | null;
+  ht_score_away?: number | null;
 }
 
 export interface Filter {

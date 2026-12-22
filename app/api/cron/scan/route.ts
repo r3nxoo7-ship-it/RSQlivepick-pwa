@@ -47,7 +47,7 @@ async function insertPicks(db: Db, picks: Record<string, unknown>[]) {
   return res;
 }
 
-async function autoRate(db: Db, matchId: string, final: [number, number]) {
+async function autoRate(db: Db, matchId: string, final: [number, number], ht: [number, number] | null = null) {
   const { data } = await db
     .from('triggered_matches')
     .select('id,user_id,filter_id,filter_name,match_time,score_home,score_away')
@@ -57,7 +57,7 @@ async function autoRate(db: Db, matchId: string, final: [number, number]) {
   if (!all.length) return;
   const { data: fl } = await db.from('filters').select('id,conditions').in('id', [...new Set(all.map((r) => r.filter_id))]);
   const rules = new Map(((fl ?? []) as any[]).map((f) => [f.id, judgeRuleOf(f.conditions)]));
-  const result = (r: any) => pickOutcome({ ...r, final_score_home: final[0], final_score_away: final[1] }, rules.get(r.filter_id));
+  const result = (r: any) => pickOutcome({ ...r, final_score_home: final[0], final_score_away: final[1], ht_score_home: ht?.[0] ?? null, ht_score_away: ht?.[1] ?? null }, rules.get(r.filter_id));
   const rows = all.filter((r) => result(r) === 'win' || result(r) === 'loss');
   if (!rows.length) return;
   for (const v of [true, false]) {
@@ -98,7 +98,7 @@ async function settlePicks(db: Db, liveIds: Set<string>) {
           .update({ match_status: 'finished', final_score_home: r.score[0], final_score_away: r.score[1], ...(r.ht ? { ht_score_home: r.ht[0], ht_score_away: r.ht[1] } : {}) })
           .eq('match_id', id)
           .eq('match_status', 'LIVE');
-        await autoRate(db, id, r.score).catch(() => undefined);
+        await autoRate(db, id, r.score, r.ht).catch(() => undefined);
         settled++;
       } else if (r.status === 'postponed' || r.status === 'cancelled') {
         await (db.from('triggered_matches') as any).update({ match_status: 'cancelled' }).eq('match_id', id).eq('match_status', 'LIVE');
@@ -148,7 +148,7 @@ async function settleOldPicks(db: Db) {
         .update({ match_status: 'finished', final_score_home: m.score[0], final_score_away: m.score[1], ...(m.ht ? { ht_score_home: m.ht[0], ht_score_away: m.ht[1] } : {}) })
         .eq('match_id', r.match_id)
         .eq('match_status', 'LIVE');
-      await autoRate(db, String(r.match_id), m.score).catch(() => undefined);
+      await autoRate(db, String(r.match_id), m.score, m.ht).catch(() => undefined);
       settled++;
     } catch {
       // try again next run

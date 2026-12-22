@@ -139,6 +139,14 @@ export default function ConditionEditor({ value, onChange }: { value: Conditions
   const statCount = STAT_KEYS.filter((k) => c[k]).length;
   const scoreCount = c.score ? Object.keys(c.score).length : 0;
   const update = (path: string[], b: 'min' | 'max', v?: number) => onChange(setRange(c, path, b, v));
+  const setOutcome = (patch: Record<string, unknown>) => {
+    const next = structuredClone(c);
+    const o: Record<string, unknown> = { ...(next.outcome ?? {}), ...patch };
+    Object.keys(o).forEach((k) => o[k] === undefined && delete o[k]);
+    const keys = Object.keys(o).filter((k) => k !== 'at');
+    if (keys.length) next.outcome = o; else delete next.outcome;
+    onChange(next);
+  };
 
   const setExact = (side: 'home' | 'away', v?: number) => {
     const next = structuredClone(c);
@@ -172,12 +180,28 @@ export default function ConditionEditor({ value, onChange }: { value: Conditions
         </div>
       </Section>
 
-      <Section title="How picks are judged" hint="Goals after the alert that count as a win. Empty = your rule (before 50': 2+, after: 1+)" count={c.outcome ? 1 : 0}>
-        <div className="grid grid-cols-2 gap-2 max-w-xs">
-          <NumInput value={c.outcome?.goals_after?.min} onChange={(v) => update(['outcome', 'goals_after'], 'min', v)} placeholder="at least" label="At least this many more goals" />
-          <NumInput value={c.outcome?.goals_after?.max} onChange={(v) => update(['outcome', 'goals_after'], 'max', v)} placeholder="at most" label="At most this many more goals" />
+      <Section title="How picks are judged" hint="What counts as a win once the match ends. Nothing set = your rule (before 50': 2+ more goals, after: 1+)" count={c.outcome ? 1 : 0}>
+        <div className="space-y-3">
+          <div className="flex flex-wrap gap-1.5">
+            {([['', 'Any result'], ['H', 'Home win'], ['D', 'Draw'], ['A', 'Away win']] as const).map(([v, label]) => (
+              <button key={label} type="button" onClick={() => setOutcome({ result: v || undefined })}
+                className={`chip ${(c.outcome?.result ?? '') === v ? 'chip-on' : ''}`}>{label}</button>
+            ))}
+            <button type="button" onClick={() => setOutcome({ btts: c.outcome?.btts ? undefined : true })}
+              className={`chip ${c.outcome?.btts ? 'chip-on' : ''}`}>Both teams score</button>
+          </div>
+          <div className="grid grid-cols-2 gap-2 max-w-xs">
+            <NumInput value={c.outcome?.final_goals?.min} onChange={(v) => update(['outcome', 'final_goals'], 'min', v)} placeholder="total at least" label="Total goals at least" />
+            <NumInput value={c.outcome?.final_goals?.max} onChange={(v) => update(['outcome', 'final_goals'], 'max', v)} placeholder="total at most" label="Total goals at most" />
+            <NumInput value={c.outcome?.goals_after?.min} onChange={(v) => update(['outcome', 'goals_after'], 'min', v)} placeholder="more at least" label="At least this many more goals" />
+            <NumInput value={c.outcome?.goals_after?.max} onChange={(v) => update(['outcome', 'goals_after'], 'max', v)} placeholder="more at most" label="At most this many more goals" />
+          </div>
+          <label className="flex items-center gap-2 text-sm text-text-secondary">
+            <input type="checkbox" checked={c.outcome?.at === 'ht'} onChange={(e) => setOutcome({ at: e.target.checked ? 'ht' : undefined })} />
+            Judge on the half-time score (for 1st-half filters)
+          </label>
+          <p className="text-xs text-text-muted">Examples: Draw filter → Draw. Over 2.5 → total at least 3. Asian -1 → more at most 1. BTTS → Both teams score.</p>
         </div>
-        <p className="text-xs text-text-muted mt-2">Example: an Asian -1 or under bet wins with at most 1 more goal → leave &quot;at least&quot; empty, &quot;at most&quot; = 1.</p>
       </Section>
 
       <Section title="Filter agreement" hint="Fire only when this many of your other filters hit the same match" count={c.consensus ? 1 : 0}>
