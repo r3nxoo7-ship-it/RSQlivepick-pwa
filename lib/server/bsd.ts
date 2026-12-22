@@ -3,6 +3,7 @@
 // memory and the stats refresh rate adapts to the quota that is left.
 import 'server-only';
 import type { WatchItem } from '@/lib/watchlist';
+import { isWomenMatch } from '@/lib/women';
 
 import {
   EMPTY_SIDE,
@@ -304,7 +305,8 @@ async function loadLive(): Promise<LiveSnapshot> {
     }
   }
   const leagueMap = await leagues();
-  const events = state.live.events;
+  // women's matches are left out before any stats are loaded (saves quota too)
+  const events = state.live.events.filter((e) => !isWomenMatch({ leagueId: e.league_id ?? e.league?.id, league: e.league_name ?? e.league?.name, home: e.home_team, away: e.away_team }));
   const ttl = statsTtlSeconds(events.length);
 
   // Pick the matches whose stats are missing or stale; half-time stats barely move.
@@ -346,7 +348,7 @@ async function loadLive(): Promise<LiveSnapshot> {
   }
 
   return {
-    matches: events.map((e) => toRow(e, leagueMap)),
+    matches: events.map((e) => toRow(e, leagueMap)).filter((m) => !isWomenMatch(m)),
     updatedAt: state.live.at,
     statsRefreshSeconds: ttl,
     quotaRemaining: state.quota.remaining,
@@ -374,7 +376,10 @@ export async function getFixtures(from: string, to: string): Promise<MatchRow[]>
     for (let page = 0; page < 5; page++) {
       const data = await bsd<Json>(`/events/?date_from=${from}&date_to=${to}&limit=200&offset=${offset}`);
       const list: Json[] = data.results ?? [];
-      for (const e of list) rows.push(toRow(e, leagueMap));
+      for (const e of list) {
+        const row = toRow(e, leagueMap);
+        if (!isWomenMatch(row)) rows.push(row);
+      }
       if (!data.next || list.length === 0) break;
       offset += list.length;
     }
@@ -452,6 +457,7 @@ export async function getLeagues(): Promise<{ id: number; name: string; country:
   const map = await leagues();
   return [...map.entries()]
     .map(([id, l]) => ({ id, name: l.name, country: l.country }))
+    .filter((l) => !isWomenMatch({ leagueId: l.id, league: l.name }))
     .sort((a, b) => a.country.localeCompare(b.country) || a.name.localeCompare(b.name));
 }
 
@@ -473,6 +479,7 @@ export async function getWatchlistRaw(oddsFor: number[] = []): Promise<WatchItem
         const e = p.event;
         const prediction = toPrediction(p);
         if (!e?.id || !prediction || (e.status && e.status !== 'notstarted')) continue;
+        if (isWomenMatch({ leagueId: e.league_id, league: e.league_name, home: e.home_team, away: e.away_team })) continue;
         state.predictions.set(e.id, { at: Date.now(), value: prediction });
         items.push({
           id: e.id,

@@ -86,13 +86,15 @@ const sameTeam = (a: string, b: string) => {
 };
 
 /** Adds ESPN fixtures that are not already in `rows` (same teams within 3 hours). */
+import { isWomenMatch } from '@/lib/women';
+
 export async function withEspnFixtures(rows: MatchRow[], from: string, to: string): Promise<MatchRow[]> {
   const days: string[] = [];
   for (let t = Date.parse(from); t <= Date.parse(to); t += 86_400_000) days.push(new Date(t).toISOString().slice(0, 10).replace(/-/g, ''));
   const extra = (await Promise.all(days.slice(0, 4).map(espnDay))).flat();
   const seen = new Set<number>();
   const added = extra.filter((x) => {
-    if (seen.has(x.id)) return false;
+    if (seen.has(x.id) || isWomenMatch(x)) return false;
     seen.add(x.id);
     const t = Date.parse(x.kickoff);
     return !rows.some((r) => Math.abs(Date.parse(r.kickoff) - t) < 3 * 3600_000 && (sameTeam(r.home, x.home) || sameTeam(r.away, x.away)));
