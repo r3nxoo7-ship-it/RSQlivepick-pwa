@@ -17,8 +17,8 @@ const TABLE: number[][] = [
 // League adjustment in percentage points (key = league id of the live data)
 export const LEAGUE_ADJ: Record<number, number> = {
   18: 15, 9: 12, 44: 11, 5: 7, 10: 7, 8: 7, 100: 6, 7: 6, 94: 5, 96: 4, 58: 4, 4: 3, 2: 1, 13: 1,
-  39: -1, 26: -1, 14: -2, 89: -2, 38: -2, 85: -2, 41: -2, 11: -4, 3: -4, 1: -4, 32: -4,
-  6: -5, 54: -5, 33: -5, 84: -6, 12: -9, 31: -12,
+  39: -1, 26: -1, 14: -2, 89: 0, 38: -2, 85: -2, 41: -2, 11: -4, 3: -4, 1: -4, 32: -4,
+  6: -2, 54: -5, 33: -5, 84: 3, 12: -9, 31: -12, // 6, 84, 89 re-checked on all rated picks 50–74'
 };
 
 export interface Confidence {

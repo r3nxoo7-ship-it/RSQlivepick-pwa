@@ -29,7 +29,7 @@ export const GOAL_MACHINE_LEAGUES = [96, 5, 94, 4, 100, 10, 2, 7, 8, 13, 24, 26,
 
 /** Leagues where your goal picks were wrong most often: Ligue 1 & 2, Championship, Belgian Pro League,
  * Danish Superliga, Eliteserien, Libertadores, Sudamericana, international friendlies. */
-export const WEAK_GOAL_LEAGUES = [6, 89, 12, 14, 84, 54, 32, 33, 31];
+export const WEAK_GOAL_LEAGUES = [12, 54, 32, 33, 31]; // Championship, Eliteserien, Libertadores, Sudamericana, Friendlies (all under 55% at 50–74')
 
 export const FILTER_TEMPLATES: FilterTemplate[] = [
   // ---------------------------------------------------------------- goals
