@@ -59,6 +59,8 @@ export interface Pick {
   score_away: number;
   match_status: string;
   user_feedback: boolean | null;
+  /** Set when you rated it yourself; empty for automatic ratings. */
+  feedback_at?: string | null;
   final_score_home: number | null;
   final_score_away: number | null;
 }

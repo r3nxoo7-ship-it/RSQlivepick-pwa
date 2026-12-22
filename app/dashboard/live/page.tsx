@@ -126,7 +126,7 @@ export default function LivePage() {
 
   const rate = async (p: Pick, value: boolean) => {
     const next = p.user_feedback === value ? null : value;
-    setHistory((old) => old.map((x) => (x.id === p.id ? { ...x, user_feedback: next } : x)));
+    setHistory((old) => old.map((x) => (x.id === p.id ? { ...x, user_feedback: next, feedback_at: next === null ? null : new Date().toISOString() } : x)));
     const ok = await dbHelpers.ratePick(p.id, next);
     if (!ok) setHistory((old) => old.map((x) => (x.id === p.id ? p : x)));
   };
@@ -462,7 +462,10 @@ export default function LivePage() {
                                 {p.final_score_home !== null && p.final_score_away !== null && <> · FT {p.final_score_home}-{p.final_score_away} (+{p.final_score_home + p.final_score_away - p.score_home - p.score_away} after)</>}
                               </p>
                             </div>
-                            <div className="flex gap-1 shrink-0">
+                            <div className="flex items-center gap-1 shrink-0">
+                              {p.user_feedback !== null && !p.feedback_at && (
+                                <span className="text-[10px] uppercase tracking-wide text-text-muted mr-1" title="Rated automatically by your goal rule. Tap to change.">auto</span>
+                              )}
                               <button onClick={() => rate(p, true)} aria-label="Won" className={`p-2 rounded-lg border ${p.user_feedback === true ? 'bg-accent-green/20 border-accent-green/50 text-accent-green' : 'border-glass-medium text-text-muted hover:text-accent-green'}`}><ThumbsUp className="w-4 h-4" /></button>
                               <button onClick={() => rate(p, false)} aria-label="Lost" className={`p-2 rounded-lg border ${p.user_feedback === false ? 'bg-accent-red/20 border-accent-red/50 text-accent-red' : 'border-glass-medium text-text-muted hover:text-accent-red'}`}><ThumbsDown className="w-4 h-4" /></button>
                             </div>

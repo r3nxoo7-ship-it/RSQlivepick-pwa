@@ -16,6 +16,37 @@ const MAX_SETTLE_PER_RUN = 8;
 
 type Db = any; // service-role Supabase client
 
+/**
+ * Rates the finished match's unrated picks by your rule: a pick before 50' is 👍 with 2+ more goals,
+ * from 50' on with 1+. Under-filters are left for you. Automatic ratings have no feedback_at
+ * (your own votes always do) and can be changed in the app at any time.
+ */
+async function autoRate(db: Db, matchId: string, final: [number, number]) {
+  const { data } = await db
+    .from('triggered_matches')
+    .select('id,user_id,filter_id,filter_name,match_time,score_home,score_away')
+    .eq('match_id', matchId)
+    .is('user_feedback', null);
+  const rows = ((data ?? []) as any[]).filter((r) => !/under/i.test(r.filter_name ?? '') && r.match_time != null);
+  if (!rows.length) return;
+  const verdict = (r: any) => final[0] + final[1] - (r.score_home ?? 0) - (r.score_away ?? 0) >= (r.match_time < 50 ? 2 : 1);
+  for (const v of [true, false]) {
+    const ids = rows.filter((r) => verdict(r) === v).map((r) => r.id);
+    if (ids.length) await db.from('triggered_matches').update({ user_feedback: v, auto_success: v, feedback_at: null }).in('id', ids).is('user_feedback', null);
+  }
+  // keep each filter's win rate in step (same formula as manual ratings)
+  for (const key of new Set(rows.map((r) => `${r.user_id}|${r.filter_id}`))) {
+    const [userId, filterId] = key.split('|');
+    const count = (positiveOnly: boolean) => {
+      let q = db.from('triggered_matches').select('id', { count: 'exact', head: true }).eq('filter_id', filterId).eq('user_id', userId);
+      q = positiveOnly ? q.eq('user_feedback', true) : q.not('user_feedback', 'is', null);
+      return q.then((r: any) => r.count ?? 0);
+    };
+    const [pos, tot] = await Promise.all([count(true), count(false)]);
+    if (tot) await db.from('filters').update({ success_rate: Math.round((pos / tot) * 10000) / 100 }).eq('id', filterId);
+  }
+}
+
 // Picks are stored with match_status 'LIVE'. After the match ends, store the
 // final score and mark them 'finished' so History and Analytics can show the result.
 async function settlePicks(db: Db, liveIds: Set<string>) {
@@ -37,6 +68,7 @@ async function settlePicks(db: Db, liveIds: Set<string>) {
           .update({ match_status: 'finished', final_score_home: r.score[0], final_score_away: r.score[1], ...(r.ht ? { ht_score_home: r.ht[0], ht_score_away: r.ht[1] } : {}) })
           .eq('match_id', id)
           .eq('match_status', 'LIVE');
+        await autoRate(db, id, r.score).catch(() => undefined);
         settled++;
       } else if (r.status === 'postponed' || r.status === 'cancelled') {
         await (db.from('triggered_matches') as any).update({ match_status: 'cancelled' }).eq('match_id', id).eq('match_status', 'LIVE');
@@ -86,6 +118,7 @@ async function settleOldPicks(db: Db) {
         .update({ match_status: 'finished', final_score_home: m.score[0], final_score_away: m.score[1], ...(m.ht ? { ht_score_home: m.ht[0], ht_score_away: m.ht[1] } : {}) })
         .eq('match_id', r.match_id)
         .eq('match_status', 'LIVE');
+      await autoRate(db, String(r.match_id), m.score).catch(() => undefined);
       settled++;
     } catch {
       // try again next run
