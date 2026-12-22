@@ -121,9 +121,8 @@ function Detail({ r }: { r: Row }) {
         <>
           <div>
             <p className="text-xs text-text-muted mb-2">When the goals came after the alert</p>
-            {t.withHt === 0 && <p className="text-[11px] text-text-muted mb-2">Half-time split: only picks from 21 Dec on have reliable half-time scores; none in this period yet.</p>}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              {t.early > 0 && tile('Goal before half-time', pct(t.earlyGoalBeforeHt, t.early), `alerts before 45' · ${t.early} since 21 Dec`)}
+              {t.early > 0 && tile('Goal before half-time', pct(t.earlyGoalBeforeHt, t.early), `alerts before 45' · ${t.early}`)}
               {t.early > 0 && tile('Goal in 2nd half', pct(t.earlyGoal2h, t.early), `same alerts · ${t.early}`)}
               {t.late > 0 && tile('Goal after alert', pct(t.lateGoal, t.late), `alerts from 45' · ${t.late}`)}
               {tile('No more goals', pct(r.noMore, r.finished), `${r.avgGoalsAfter?.toFixed(1) ?? '–'} goals after, on average`)}

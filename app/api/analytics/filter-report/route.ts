@@ -9,9 +9,6 @@ export const maxDuration = 30;
 // Every filter of the user (also ones without picks yet) with results judged by each filter's own
 // rule, when the goals came (1st / 2nd half, from the half-time and final scores) and recent picks.
 
-/** Half-time scores saved before this date by the old app are often wrong (the score at the alert). */
-const HT_RELIABLE_FROM = process.env.HT_RELIABLE_FROM || '2026-12-21';
-
 const BANDS: [number, string][] = [[15, "0–15'"], [30, "15–30'"], [45, "30–45'"], [60, "45–60'"], [75, "60–75'"], [200, "75'+"]];
 
 export async function GET(request: NextRequest) {
@@ -72,7 +69,7 @@ export async function GET(request: NextRequest) {
       const ft = p.final_score_home + p.final_score_away;
       t.goalsAfter += Math.max(0, ft - atAlert);
       if (ft === atAlert) t.noMore++;
-      if (p.ht_score_home === null || p.ht_score_away === null || p.triggered_at < HT_RELIABLE_FROM) continue;
+      if (p.ht_score_home === null || p.ht_score_away === null) continue;
       t.withHt++;
       const ht = p.ht_score_home + p.ht_score_away;
       if ((p.match_time ?? 0) < 45) {
@@ -86,7 +83,7 @@ export async function GET(request: NextRequest) {
     }
     const recent = picks.slice(0, 15).map((p) => ({
       at: p.triggered_at, home: p.home_team, away: p.away_team, league: p.league_name, minute: p.match_time,
-      score: [p.score_home, p.score_away], ht: p.ht_score_home === null || p.triggered_at < HT_RELIABLE_FROM ? null : [p.ht_score_home, p.ht_score_away],
+      score: [p.score_home, p.score_away], ht: p.ht_score_home === null ? null : [p.ht_score_home, p.ht_score_away],
       ft: p.final_score_home === null ? null : [p.final_score_home, p.final_score_away],
       outcome: p.match_status === 'finished' ? pickOutcome(p, rule) : p.match_status === 'cancelled' ? 'skip' : 'pending',
       vote: p.user_feedback, manual: !!p.feedback_at,
@@ -102,5 +99,5 @@ export async function GET(request: NextRequest) {
     };
   });
 
-  return NextResponse.json({ range, picks: rows.length, htReliableFrom: HT_RELIABLE_FROM, filters: report }, { headers: { 'Cache-Control': 'private, max-age=60' } });
+  return NextResponse.json({ range, picks: rows.length, filters: report }, { headers: { 'Cache-Control': 'private, max-age=60' } });
 }
