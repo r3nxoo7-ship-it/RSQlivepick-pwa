@@ -3,9 +3,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ChevronDown, Search } from 'lucide-react';
 import { describeJudge, type JudgeRule } from '@/lib/judge';
+import { useMatchSheet } from '@/components/match/MatchSheetProvider';
+import { useLiveMap } from '@/lib/live-store';
 
 interface Recent {
-  at: string; home: string; away: string; league: string; minute: number | null;
+  at: string; matchId?: string; home: string; away: string; league: string; minute: number | null;
   score: [number, number]; ht: [number, number] | null; ft: [number, number] | null;
   outcome: 'win' | 'loss' | 'pending' | 'skip'; vote: boolean | null; manual: boolean;
 }
@@ -21,14 +23,14 @@ const pct = (a: number, b: number) => (b ? Math.round((a / b) * 100) : null);
 const rateColor = (p: number | null) => (p === null ? 'text-text-muted' : p >= 70 ? 'text-accent-green' : p >= 55 ? 'text-accent-amber' : 'text-accent-red');
 
 /** Every filter with its results (judged by its own rule) and, when opened, HT/FT detail. */
-export default function FilterReport({ userId }: { userId: string }) {
+export default function FilterReport({ userId, initialQuery = '' }: { userId: string; initialQuery?: string }) {
   const [range, setRange] = useState<'7d' | '30d' | '90d' | 'all'>('30d');
   const [rows, setRows] = useState<Row[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(null);
-  const [q, setQ] = useState('');
+  const [q, setQ] = useState(initialQuery);
   const [sort, setSort] = useState<'picks' | 'rate' | 'new'>('picks');
-  const [onlyActive, setOnlyActive] = useState(true);
+  const [onlyActive, setOnlyActive] = useState(!initialQuery);
 
   useEffect(() => {
     if (!userId) return;
@@ -36,8 +38,12 @@ export default function FilterReport({ userId }: { userId: string }) {
     setError(null);
     fetch(`/api/analytics/filter-report?user_id=${userId}&range=${range}`)
       .then((r) => r.json().then((d) => (r.ok ? d : Promise.reject(new Error(d.error ?? 'Report not available')))))
-      .then((d) => setRows(d.filters))
+      .then((d) => {
+        setRows(d.filters);
+        if (initialQuery) { const hit = (d.filters as Row[]).find((r) => r.name === initialQuery); if (hit) setOpen(hit.id); }
+      })
       .catch((e) => setError(e.message));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [userId, range]);
 
   const list = useMemo(() => {
@@ -106,6 +112,8 @@ export default function FilterReport({ userId }: { userId: string }) {
 
 function Detail({ r }: { r: Row }) {
   const t = r.timing;
+  const { openMatch } = useMatchSheet();
+  const live = useLiveMap(r.recent.some((p) => !p.ft));
   const tile = (label: string, v: number | null, sub: string) => (
     <div className="rounded-lg bg-white/[0.04] p-2.5">
       <div className={`text-base font-bold tabular-nums ${rateColor(v)}`}>{v === null ? '–' : `${v}%`}</div>
@@ -150,10 +158,13 @@ function Detail({ r }: { r: Row }) {
 
       {r.recent.length > 0 && (
         <div>
-          <p className="text-xs text-text-muted mb-2">Latest picks · score at alert → HT → FT</p>
+          <p className="text-xs text-text-muted mb-2">Latest picks · score at alert → HT → FT · tap one for the match</p>
           <div className="divide-y divide-white/5 text-[12px]">
-            {r.recent.map((p, i) => (
-              <div key={i} className="flex items-center gap-2 py-1.5">
+            {r.recent.map((p, i) => {
+              const lr = !p.ft && p.matchId ? live.get(String(p.matchId)) : undefined;
+              const now = lr?.score ? `${lr.status === 'ht' ? 'HT' : lr.status === 'live' ? `${lr.minute ?? ''}'` : 'FT'} ${lr.score[0]}-${lr.score[1]}` : null;
+              return (
+              <button key={i} onClick={() => p.matchId && openMatch(p.matchId, { tab: 'picks' })} className="w-full text-left flex items-center gap-2 py-1.5 hover:bg-white/[0.03]">
                 <span className={`w-4 text-center font-bold ${p.outcome === 'win' ? 'text-accent-green' : p.outcome === 'loss' ? 'text-accent-red' : 'text-text-muted'}`}>
                   {p.outcome === 'win' ? '✓' : p.outcome === 'loss' ? '✗' : '·'}
                 </span>
@@ -163,9 +174,10 @@ function Detail({ r }: { r: Row }) {
                 </div>
                 <span className="shrink-0 tabular-nums text-text-muted">{r.prematch ? 'pre' : `${p.minute ?? '?'}'`} <b className="text-white">{p.score[0]}-{p.score[1]}</b></span>
                 <span className="shrink-0 tabular-nums w-14 text-right">{p.ht ? `HT ${p.ht[0]}-${p.ht[1]}` : '–'}</span>
-                <span className="shrink-0 tabular-nums w-14 text-right font-semibold">{p.ft ? `FT ${p.ft[0]}-${p.ft[1]}` : 'open'}</span>
-              </div>
-            ))}
+                <span className={`shrink-0 tabular-nums w-16 text-right font-semibold ${now && lr?.status !== 'finished' ? 'text-accent-green' : ''}`}>{p.ft ? `FT ${p.ft[0]}-${p.ft[1]}` : now ?? 'open'}</span>
+              </button>
+              );
+            })}
           </div>
         </div>
       )}

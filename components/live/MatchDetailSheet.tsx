@@ -7,6 +7,12 @@ import type { EvalResult } from '@/lib/filters/engine';
 import { MomentumChart, XgChart, type MomentumMarker } from './Momentum';
 import FormPanel from './FormPanel';
 import { minuteLabel } from './MatchList';
+import Link from 'next/link';
+import type { Pick } from '@/lib/supabase';
+import { useFilterRules } from '@/lib/rules-cache';
+import { pickResult } from '@/lib/pick-view';
+import { describeJudge } from '@/lib/judge';
+import { AlertAt, ResultBadge, Vote } from '@/components/match/PickRow';
 
 const ROWS: { label: string; get: (s: SideStats) => number | null; fmt?: (n: number) => string }[] = [
   { label: 'xG', get: (s) => s.xg, fmt: (n) => n.toFixed(2) },
@@ -60,19 +66,25 @@ function StatsTable({ home, away }: { home: SideStats; away: SideStats }) {
   );
 }
 
-type Tab = 'momentum' | 'stats' | 'odds' | 'timeline' | 'h2h' | 'form' | 'filters';
+type Tab = 'picks' | 'momentum' | 'stats' | 'odds' | 'timeline' | 'h2h' | 'form';
 
 export default function MatchDetailSheet({
-  match, onClose, filterHits,
+  match, onClose, filterHits, picks, onPicksChange, initialDetail, initialTab,
 }: {
   match: MatchRow;
   onClose: () => void;
   filterHits?: { name: string; result: EvalResult }[];
+  /** your saved picks on this match (null while loading) */
+  picks?: Pick[] | null;
+  onPicksChange?: (p: Pick[]) => void;
+  initialDetail?: MatchDetail | null;
+  initialTab?: Tab;
 }) {
-  const [detail, setDetail] = useState<MatchDetail | null>(null);
+  const [detail, setDetail] = useState<MatchDetail | null>(initialDetail ?? null);
+  const { rules } = useFilterRules();
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [tab, setTab] = useState<Tab>(match.status === 'upcoming' && match.homeId ? 'form' : 'momentum');
+  const [tab, setTab] = useState<Tab>(initialTab ?? (match.status === 'upcoming' && match.homeId ? 'form' : 'momentum'));
   const [half, setHalf] = useState<'all' | 'first' | 'second'>('all');
 
   const load = async () => {
@@ -91,7 +103,7 @@ export default function MatchDetailSheet({
   };
 
   useEffect(() => {
-    load();
+    if (initialDetail) setLoading(false); else load();
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
     window.addEventListener('keydown', onKey);
     document.body.style.overflow = 'hidden';
@@ -109,7 +121,9 @@ export default function MatchDetailSheet({
 
   const formTab = m.homeId && m.awayId ? [{ id: 'form' as Tab, label: 'Form' }] : [];
   const upcoming = m.status === 'upcoming';
+  const pickCount = (picks?.length ?? 0) + (filterHits?.length ?? 0);
   const tabs: { id: Tab; label: string }[] = [
+    ...(pickCount || initialTab === 'picks' ? [{ id: 'picks' as Tab, label: `Your picks${picks ? ` (${pickCount})` : ''}` }] : []),
     ...(upcoming ? formTab : []),
     { id: 'momentum', label: 'Momentum' },
     { id: 'stats', label: 'Stats' },
@@ -117,7 +131,6 @@ export default function MatchDetailSheet({
     { id: 'timeline', label: 'Timeline' },
     { id: 'h2h', label: 'H2H' },
     ...(upcoming ? [] : formTab),
-    ...(filterHits && filterHits.length ? [{ id: 'filters' as Tab, label: `Filters (${filterHits.length})` }] : []),
   ];
 
   const markers: MomentumMarker[] = (detail?.incidents ?? [])
@@ -170,7 +183,11 @@ export default function MatchDetailSheet({
         </nav>
 
         <div className="flex-1 overflow-y-auto p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
-          {error && <p className="text-sm text-accent-red mb-3">{error}</p>}
+          {error && tab !== 'picks' && <p className="text-sm text-accent-red mb-3">{error}</p>}
+
+          {tab === 'picks' && (
+            <PicksTab picks={picks ?? null} hits={filterHits} rules={rules} ht={m.ht} onChange={(p) => onPicksChange?.((picks ?? []).map((x) => (x.id === p.id ? p : x)))} />
+          )}
 
           {tab === 'stats' && (
             <>
@@ -204,6 +221,7 @@ export default function MatchDetailSheet({
 
           {tab === 'odds' && (
             <div className="space-y-5">
+              <KeyProbabilities pred={pred} odds={odds} />
               <div>
                 <p className="text-xs text-text-muted mb-2">Bookmaker consensus odds</p>
                 {odds ? (
@@ -278,21 +296,106 @@ export default function MatchDetailSheet({
             ) : <p className="text-sm text-text-muted text-center py-6">{loading ? 'Loading…' : 'No head-to-head history.'}</p>
           )}
 
-          {tab === 'filters' && filterHits && (
-            <ul className="space-y-3">
-              {filterHits.map((h) => (
-                <li key={h.name} className="glass-card p-3">
-                  <p className="font-semibold text-accent-green mb-1">🎯 {h.name}</p>
-                  <ul className="text-xs text-text-secondary space-y-0.5">
-                    {h.result.matched.map((c) => <li key={c}>✓ {c}</li>)}
-                  </ul>
-                </li>
-              ))}
-            </ul>
-          )}
         </div>
       </div>
     </div>
   );
 }
 
+
+type Rules = Map<string, import('@/lib/confidence').JudgeRule | null>;
+
+function PicksTab({ picks, hits, rules, ht, onChange }: {
+  picks: Pick[] | null;
+  hits?: { name: string; result: EvalResult }[];
+  rules: Rules;
+  ht: [number, number] | null;
+  onChange: (p: Pick) => void;
+}) {
+  if (picks === null) return <p className="text-sm text-text-muted text-center py-6">Loading your picks…</p>;
+  const saved = new Set(picks.map((p) => p.filter_name));
+  const fresh = (hits ?? []).filter((h) => !saved.has(h.name));
+  if (!picks.length && !fresh.length) return <p className="text-sm text-text-muted text-center py-6">None of your filters picked this match.</p>;
+  return (
+    <div className="space-y-3">
+      {picks.length > 0 && (
+        <ul className="rounded-xl border border-white/10 divide-y divide-white/5 overflow-hidden">
+          {picks.map((p) => {
+            const rule = rules.get(p.filter_id) ?? null;
+            const r = pickResult(p, rule);
+            const pht = p.ht_score_home !== null && p.ht_score_home !== undefined && p.ht_score_away !== null && p.ht_score_away !== undefined ? `${p.ht_score_home}-${p.ht_score_away}` : ht ? `${ht[0]}-${ht[1]}` : null;
+            const ft = p.final_score_home !== null && p.final_score_away !== null ? `${p.final_score_home}-${p.final_score_away}` : null;
+            return (
+              <li key={p.id} className="p-3 flex items-start gap-2">
+                <div className="min-w-0 flex-1">
+                  <Link href={`/dashboard/filters/${p.filter_id}`} className="block text-sm font-semibold text-accent-cyan truncate hover:underline">{p.filter_name}</Link>
+                  <p className="text-[11px] text-text-secondary mt-0.5 flex flex-wrap gap-x-2">
+                    <span>Alert <AlertAt p={p} /></span>
+                    {pht && <span>HT <b className="tabular-nums">{pht}</b></span>}
+                    {ft && <span>FT <b className="tabular-nums text-text-primary">{ft}</b></span>}
+                  </p>
+                  {rule && <p className="text-[10px] text-text-muted mt-0.5">{describeJudge(rule)}</p>}
+                </div>
+                <ResultBadge r={r} />
+                <Vote p={p} onChange={onChange} />
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {fresh.length > 0 && (
+        <div className="space-y-2">
+          <p className="text-xs text-text-muted">Matching right now</p>
+          {fresh.map((h) => (
+            <div key={h.name} className="rounded-xl border border-accent-green/30 bg-accent-green/5 p-3">
+              <p className="font-semibold text-accent-green text-sm mb-1">🎯 {h.name}</p>
+              <ul className="text-xs text-text-secondary space-y-0.5">
+                {h.result.matched.map((c) => <li key={c}>✓ {c}</li>)}
+              </ul>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Model chance vs the bookmaker's implied chance; "value" when the model is clearly higher. */
+function KeyProbabilities({ pred, odds }: { pred: MatchRow['prediction']; odds: MatchRow['odds'] }) {
+  if (!pred && !odds) return null;
+  const items: [string, number | null, number | null][] = [
+    ['Home', pred?.pHome ?? null, odds?.home ?? null],
+    ['Draw', pred?.pDraw ?? null, odds?.draw ?? null],
+    ['Away', pred?.pAway ?? null, odds?.away ?? null],
+    ['Over 1.5', pred?.pO15 ?? null, odds?.o15 ?? null],
+    ['Over 2.5', pred?.pO25 ?? null, odds?.o25 ?? null],
+    ['Over 3.5', pred?.pO35 ?? null, odds?.o35 ?? null],
+    ['Both score', pred?.pBtts ?? null, odds?.bttsYes ?? null],
+  ];
+  const shown = items.filter(([, p, o]) => p !== null || o !== null);
+  if (!shown.length) return null;
+  return (
+    <div>
+      <p className="text-xs text-text-muted mb-2">Key probabilities · model vs bookmaker</p>
+      <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+        {shown.map(([label, p, o]) => {
+          const implied = o ? 100 / o : null;
+          const edge = p !== null && implied !== null ? p - implied : null;
+          const value = edge !== null && edge >= 5;
+          const tone = p === null ? 'border-white/10' : p >= 70 ? 'border-accent-green/50' : p >= 50 ? 'border-accent-amber/40' : 'border-white/10';
+          return (
+            <div key={label} className={`rounded-lg border ${tone} bg-white/[0.03] p-2`}>
+              <p className="text-[10px] text-text-muted truncate">{label}</p>
+              <p className="text-lg font-bold tabular-nums leading-tight">{p !== null ? `${Math.round(p)}%` : '–'}</p>
+              <p className="text-[10px] text-text-muted tabular-nums">{implied !== null ? `Book ${Math.round(implied)}%` : 'Book –'}</p>
+              <div className="flex items-center justify-between mt-0.5">
+                <span className="text-xs font-semibold text-accent-amber tabular-nums">{o ? o.toFixed(2) : ''}</span>
+                {value && <span className="text-[9px] font-bold px-1 rounded bg-accent-green/20 text-accent-green">VALUE +{Math.round(edge as number)}</span>}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}

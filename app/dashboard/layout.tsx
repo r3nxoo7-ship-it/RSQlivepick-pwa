@@ -24,6 +24,7 @@ import {
   Clock,
 } from 'lucide-react';
 import { authHelpers } from '@/lib/supabase';
+import MatchSheetProvider from '@/components/match/MatchSheetProvider';
 
 // ============================================
 // NAVIGATION CONFIG
@@ -248,7 +249,7 @@ export default function DashboardLayout({
       {/* ========== MAIN CONTENT ========== */}
       <main className="lg:pl-72 overflow-x-clip">
         <div className="min-h-screen pb-[calc(5rem+env(safe-area-inset-bottom))] md:pb-0">
-          {children}
+          <MatchSheetProvider>{children}</MatchSheetProvider>
         </div>
       </main>
 

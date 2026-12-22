@@ -2,13 +2,14 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { Bell, BellOff, Layers, RefreshCw, Search, Target, ThumbsDown, ThumbsUp, X } from 'lucide-react';
+import { Bell, BellOff, Layers, RefreshCw, Search, Target, X } from 'lucide-react';
 import AuthWrapper from '@/components/AuthWrapper';
 import { MatchList, type Group } from '@/components/live/MatchList';
-import MatchDetailSheet from '@/components/live/MatchDetailSheet';
+import PickBrowser from '@/components/picks/PickBrowser';
+import { useMatchSheet } from '@/components/match/MatchSheetProvider';
 import { fetchFixtures, useLiveMatches } from '@/hooks/useLiveMatches';
 import { QUICK_FILTERS, scanMatches } from '@/lib/filters/engine';
-import { authHelpers, dbHelpers, type Filter, type Pick } from '@/lib/supabase';
+import { authHelpers, dbHelpers, type Filter } from '@/lib/supabase';
 import type { MatchRow } from '@/lib/match-types';
 
 type View = 'live' | 'upcoming' | 'ended' | 'picks';
@@ -58,22 +59,6 @@ async function notify(title: string, body: string, tag: string, matchId: number)
   } catch { /* ignore */ }
 }
 
-interface PickGroup { key: string; home: string; away: string; league: string; picks: Pick[]; latest: string }
-
-function groupPicks(list: Pick[]): PickGroup[] {
-  const map = new Map<string, PickGroup>();
-  for (const p of list) {
-    const key = `${p.match_id}|${p.home_team}|${p.away_team}`;
-    let g = map.get(key);
-    if (!g) { g = { key, home: p.home_team, away: p.away_team, league: p.league_name, picks: [], latest: p.triggered_at }; map.set(key, g); }
-    g.picks.push(p);
-    if (p.triggered_at > g.latest) g.latest = p.triggered_at;
-  }
-  const groups = [...map.values()];
-  groups.forEach((g) => g.picks.sort((a, b) => a.triggered_at.localeCompare(b.triggered_at)));
-  return groups.sort((a, b) => b.latest.localeCompare(a.latest));
-}
-
 function dayChips(direction: 1 | -1, count: number) {
   return Array.from({ length: count }, (_, i) => {
     const d = new Date();
@@ -98,10 +83,8 @@ export default function LivePage() {
   const pins = useMemo(() => new Set(pinList), [pinList]);
 
   const [filters, setFilters] = useState<Filter[]>([]);
-  const [history, setHistory] = useState<Pick[]>([]);
-  const [open, setOpen] = useState<MatchRow | null>(null);
+  const { openMatch } = useMatchSheet();
   const [openFromUrl, setOpenFromUrl] = useState<number | null>(null);
-  const [expanded, setExpanded] = useState<string | null>(null);
 
   const [dayIndex, setDayIndex] = useState(0);
   const [fixtures, setFixtures] = useState<Record<string, MatchRow[]>>({});
@@ -120,16 +103,8 @@ export default function LivePage() {
     const user = authHelpers.getCurrentUser();
     if (!user) return;
     dbHelpers.getUserFilters(user.id).then(setFilters);
-    dbHelpers.getPicks(150).then(setHistory);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  const rate = async (p: Pick, value: boolean) => {
-    const next = p.user_feedback === value ? null : value;
-    setHistory((old) => old.map((x) => (x.id === p.id ? { ...x, user_feedback: next, feedback_at: next === null ? null : new Date().toISOString() } : x)));
-    const ok = await dbHelpers.ratePick(p.id, next);
-    if (!ok) setHistory((old) => old.map((x) => (x.id === p.id ? p : x)));
-  };
 
   // ---- evaluate personal filters on every update (no extra network calls)
   const hits = useMemo(() => scanMatches(matches, filters.filter((f) => f.is_active)), [matches, filters]);
@@ -263,7 +238,11 @@ export default function LivePage() {
   }, [setPinList]);
 
   const liveCount = matches.filter((m) => m.status === 'live' || m.status === 'ht').length;
-  const openHits = open ? (hits.get(open.id) ?? []).map((h) => ({ name: h.filter.name, result: h.result })) : undefined;
+  const hitsFor = useCallback((id: number) => {
+    const list = hits.get(id);
+    return list && list.length ? list.map((h) => ({ name: h.filter.name, result: h.result })) : undefined;
+  }, [hits]);
+  const open = useCallback((m: MatchRow) => openMatch(m.id, { row: m, hits: hitsFor(m.id) }), [openMatch, hitsFor]);
   // Arriving from an alert (/dashboard/live?match=ID): open that match once the live data is in.
   useEffect(() => {
     const id = Number(new URLSearchParams(window.location.search).get('match'));
@@ -277,20 +256,11 @@ export default function LivePage() {
     url.searchParams.delete('match');
     window.history.replaceState(null, '', url.pathname + url.search);
     const m = matches.find((x) => x.id === id);
-    if (m) { setOpen(m); return; }
-    // not live (e.g. a pre-match alert): load the match itself
-    fetch(`/api/match/${id}`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => {
-        if (d?.match && d.match.status !== 'finished') setOpen(d.match);
-        else setView('picks'); // already finished: show the pick history instead
-      })
-      .catch(() => setView('picks'));
+    // not live (a pre-match alert or a finished match): the panel loads the match itself
+    if (m) open(m); else openMatch(id, { tab: 'picks' });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openFromUrl, data]);
 
-  const pickGroups = useMemo(() => groupPicks(history), [history]);
-  const openLive = open ? matches.find((m) => m.id === open.id) ?? open : null;
 
   return (
     <AuthWrapper>
@@ -434,7 +404,7 @@ export default function LivePage() {
             changes={changes}
             pins={pins}
             picks={pickCounts}
-            onOpen={(m) => m.source !== 'espn' && setOpen(m)}
+            onOpen={(m) => m.source !== 'espn' && open(m)}
             onPin={togglePin}
             showStats={(view === 'live' || view === 'picks') && !compact}
           />
@@ -450,68 +420,15 @@ export default function LivePage() {
           </div>
         )}
 
-        {view === 'picks' && history.length > 0 && (
-          <div className="glass-card !p-0 overflow-hidden">
-            <div className="px-3 py-2 border-b border-glass-light flex items-center justify-between gap-2">
-              <h3 className="text-sm font-semibold">Pick history</h3>
-              <span className="text-[11px] text-text-muted">Rate each pick: your ratings set every filter&apos;s win rate</span>
+
+        {view === 'picks' && (
+          <section className="space-y-2">
+            <div className="flex items-center justify-between px-1">
+              <h3 className="text-sm font-semibold">Today&apos;s picks</h3>
+              <Link href="/dashboard/history" className="text-xs text-accent-cyan hover:underline">All pick history →</Link>
             </div>
-            <ul className="divide-y divide-glass-light">
-              {pickGroups.map((g) => {
-                const last = g.picks[g.picks.length - 1];
-                const first = g.picks[0];
-                const ft = last.final_score_home !== null && last.final_score_away !== null;
-                const isOpen = expanded === g.key;
-                const liveMatch = matches.find((m) => String(m.id) === String(first.match_id));
-                return (
-                  <li key={g.key}>
-                    <button onClick={() => setExpanded(isOpen ? null : g.key)} className="w-full px-3 py-2.5 flex items-center gap-3 text-left hover:bg-glass-light">
-                      <div className="min-w-0 flex-1">
-                        <p className="text-sm font-semibold truncate">{g.home} – {g.away}</p>
-                        <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[11px]">
-                          <span className="px-1.5 py-0.5 rounded bg-glass-light tabular-nums">First pick {first.match_time}&apos;: <b>{first.score_home}-{first.score_away}</b></span>
-                          {ft ? (
-                            <span className="px-1.5 py-0.5 rounded bg-accent-cyan/15 text-accent-cyan tabular-nums">FT: <b>{last.final_score_home}-{last.final_score_away}</b></span>
-                          ) : (
-                            <span className="px-1.5 py-0.5 rounded bg-accent-amber/15 text-accent-amber">{last.match_status === 'LIVE' ? 'Waiting for full time' : 'No final score'}</span>
-                          )}
-                          <span className="text-text-muted truncate">{g.league} · {new Date(g.latest).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</span>
-                        </div>
-                      </div>
-                      <span className="shrink-0 text-xs px-2 py-1 rounded-full bg-accent-green/15 text-accent-green font-semibold">{g.picks.length} {g.picks.length === 1 ? 'filter' : 'filters'}</span>
-                      <span className={`shrink-0 text-text-muted transition-transform ${isOpen ? 'rotate-180' : ''}`}>▾</span>
-                    </button>
-                    {isOpen && (
-                      <ul className="bg-primary-dark/40 border-t border-glass-light">
-                        {liveMatch && (
-                          <li className="px-3 py-2">
-                            <button onClick={() => setOpen(liveMatch)} className="text-xs text-accent-cyan hover:underline">Live now: open statistics →</button>
-                          </li>
-                        )}
-                        {g.picks.map((p) => (
-                          <li key={p.id} className="px-3 py-2 flex items-center gap-3 border-t border-glass-light first:border-t-0">
-                            <div className="min-w-0 flex-1">
-                              <p className="text-xs font-semibold text-accent-cyan truncate">🎯 {p.filter_name}</p>
-                              <p className="text-[11px] text-text-muted tabular-nums">At {p.match_time}&apos;: {p.score_home}-{p.score_away}
-                                {p.final_score_home !== null && p.final_score_away !== null && <> · FT {p.final_score_home}-{p.final_score_away} (+{p.final_score_home + p.final_score_away - p.score_home - p.score_away} after)</>}
-                              </p>
-                            </div>
-                            <div className="flex items-center gap-1 shrink-0">
-                              {p.user_feedback !== null && !p.feedback_at && (
-                                <span className="text-[10px] uppercase tracking-wide text-text-muted mr-1" title="Rated automatically by your goal rule. Tap to change.">auto</span>
-                              )}
-                              <button onClick={() => rate(p, true)} aria-label="Won" className={`p-2 rounded-lg border ${p.user_feedback === true ? 'bg-accent-green/20 border-accent-green/50 text-accent-green' : 'border-glass-medium text-text-muted hover:text-accent-green'}`}><ThumbsUp className="w-4 h-4" /></button>
-                              <button onClick={() => rate(p, false)} aria-label="Lost" className={`p-2 rounded-lg border ${p.user_feedback === false ? 'bg-accent-red/20 border-accent-red/50 text-accent-red' : 'border-glass-medium text-text-muted hover:text-accent-red'}`}><ThumbsDown className="w-4 h-4" /></button>
-                            </div>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-          </div>
+            <PickBrowser compact defaultRange="24h" />
+          </section>
         )}
 
         <p className="text-[11px] text-text-muted text-center px-4">
@@ -520,9 +437,6 @@ export default function LivePage() {
         </p>
       </div>
 
-      {open && openLive && (
-        <MatchDetailSheet match={openLive} onClose={() => setOpen(null)} filterHits={openHits} />
-      )}
     </AuthWrapper>
   );
 }

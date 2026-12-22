@@ -29,7 +29,7 @@ export async function GET(request: NextRequest) {
   const since = days ? new Date(Date.now() - days * 86_400_000).toISOString() : null;
   const page = (from: number, count = false) => {
     let q = db.from('triggered_matches')
-      .select('filter_id,home_team,away_team,league_name,triggered_at,match_time,score_home,score_away,ht_score_home,ht_score_away,final_score_home,final_score_away,match_status,user_feedback,feedback_at', count ? { count: 'exact' } : undefined)
+      .select('filter_id,match_id,home_team,away_team,league_name,triggered_at,match_time,score_home,score_away,ht_score_home,ht_score_away,final_score_home,final_score_away,match_status,user_feedback,feedback_at', count ? { count: 'exact' } : undefined)
       .eq('user_id', userId).order('triggered_at', { ascending: false }).range(from, from + 999);
     if (since) q = q.gte('triggered_at', since);
     return q;
@@ -51,6 +51,25 @@ export async function GET(request: NextRequest) {
 
   const byFilter = new Map<string, any[]>();
   for (const r of rows) (byFilter.get(r.filter_id) ?? byFilter.set(r.filter_id, []).get(r.filter_id)!).push(r);
+
+  // across all filters: results per day and per league (each pick judged by its own filter's rule)
+  const ruleOf = new Map((filters ?? []).map((f: any) => [f.id, judgeRuleOf(f.conditions)]));
+  const perDay = new Map<string, { n: number; w: number; l: number }>();
+  const leagues = new Map<string, { n: number; w: number; l: number }>();
+  for (const p of rows) {
+    if (!ruleOf.has(p.filter_id)) continue;
+    const day = String(p.triggered_at).slice(0, 10);
+    const d = perDay.get(day) ?? { n: 0, w: 0, l: 0 };
+    const lg = leagues.get(p.league_name) ?? { n: 0, w: 0, l: 0 };
+    d.n++; lg.n++;
+    if (p.match_status === 'finished' && p.final_score_home !== null) {
+      const o = pickOutcome(p, ruleOf.get(p.filter_id));
+      if (o === 'win') { d.w++; lg.w++; } else if (o === 'loss') { d.l++; lg.l++; }
+    }
+    perDay.set(day, d); leagues.set(p.league_name, lg);
+  }
+  const daily = [...perDay.entries()].sort((a, b) => a[0].localeCompare(b[0])).slice(-60).map(([day, v]) => ({ day, ...v }));
+  const leagueList = [...leagues.entries()].filter(([, v]) => v.w + v.l >= 15).map(([name, v]) => ({ name, ...v }));
 
   const report = (filters ?? []).map((f: any) => {
     const rule = judgeRuleOf(f.conditions);
@@ -85,7 +104,7 @@ export async function GET(request: NextRequest) {
       }
     }
     const recent = picks.slice(0, 15).map((p) => ({
-      at: p.triggered_at, home: p.home_team, away: p.away_team, league: p.league_name, minute: p.match_time,
+      at: p.triggered_at, matchId: p.match_id, home: p.home_team, away: p.away_team, league: p.league_name, minute: p.match_time,
       score: [p.score_home, p.score_away], ht: p.ht_score_home === null ? null : [p.ht_score_home, p.ht_score_away],
       ft: p.final_score_home === null ? null : [p.final_score_home, p.final_score_away],
       outcome: p.match_status === 'finished' ? pickOutcome(p, rule) : p.match_status === 'cancelled' ? 'skip' : 'pending',
@@ -102,5 +121,5 @@ export async function GET(request: NextRequest) {
     };
   });
 
-  return NextResponse.json({ range, picks: rows.length, filters: report }, { headers: { 'Cache-Control': 'private, max-age=60' } });
+  return NextResponse.json({ range, picks: rows.length, filters: report, daily, leagues: leagueList }, { headers: { 'Cache-Control': 'private, max-age=60' } });
 }

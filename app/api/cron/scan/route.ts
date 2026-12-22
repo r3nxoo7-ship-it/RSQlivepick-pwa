@@ -128,23 +128,68 @@ function sameTeam(a: string, b: string) {
   return y.split(' ').some((w) => w.length > 3 && words.has(w));
 }
 
-// Picks made by the old in-browser scanner carry ESPN ids. Find the same match in
-// Bzzoiro's fixtures (by day and team names) and store its final score.
+/** Result of an ESPN match by its id: the score after 90 minutes (extra time and penalties left out) and HT. */
+async function espnResult(id: string): Promise<{ state: 'finished' | 'cancelled' | 'open'; score?: [number, number]; ht?: [number, number] | null }> {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), 8000);
+  try {
+    const res = await fetch(`https://site.api.espn.com/apis/site/v2/sports/soccer/all/summary?event=${encodeURIComponent(id)}`, { signal: ctrl.signal, cache: 'no-store' });
+    if (!res.ok) return { state: 'open' };
+    const j: any = await res.json();
+    const c = j?.header?.competitions?.[0];
+    const st: string = c?.status?.type?.name ?? '';
+    if (/POSTPONED|CANCELED|CANCELLED|ABANDONED|FORFEIT/.test(st)) return { state: 'cancelled' };
+    if (!c?.status?.type?.completed) return { state: 'open' };
+    const side = (h: 'home' | 'away') => c.competitors.find((x: any) => x.homeAway === h);
+    const H = side('home'), A = side('away');
+    const ls = (x: any) => (x?.linescores ?? []).map((l: any) => Number(l.displayValue ?? l.value));
+    const lh = ls(H), la = ls(A);
+    const regular: [number, number] = lh.length >= 2 && la.length >= 2 && lh.length === la.length
+      ? [lh[0] + lh[1], la[0] + la[1]] : [Number(H?.score), Number(A?.score)];
+    if (!Number.isFinite(regular[0]) || !Number.isFinite(regular[1])) return { state: 'open' };
+    const ht: [number, number] | null = lh.length && la.length && Number.isFinite(lh[0]) && Number.isFinite(la[0]) ? [lh[0], la[0]] : null;
+    return { state: 'finished', score: regular, ht };
+  } catch {
+    return { state: 'open' };
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+// Picks made by the old in-browser scanner carry ESPN ids. Ask ESPN for that exact match first;
+// otherwise find the same match in Bzzoiro's fixtures (by day and team names).
+// After 10 days without a result a pick is closed as "cancelled" so it stops counting as open.
 async function settleOldPicks(db: Db) {
   const before = new Date(Date.now() - 120 * 60 * 1000).toISOString();
-  const since = new Date(Date.now() - 3 * 86400_000).toISOString();
+  const recent = new Date(Date.now() - 3 * 86400_000).toISOString();
+  const giveUp = new Date(Date.now() - 10 * 86400_000).toISOString();
   const { data } = await db
     .from('triggered_matches')
     .select('match_id,home_team,away_team,score_home,score_away,triggered_at')
     .eq('match_status', 'LIVE')
     .lt('triggered_at', before)
-    .gte('triggered_at', since)
+    .order('triggered_at', { ascending: false })
     .limit(500);
   const byMatch = new Map<string, any>();
   for (const r of data ?? []) if (Number(r.match_id) >= 10_000_000 && !byMatch.has(r.match_id)) byMatch.set(r.match_id, r);
   let settled = 0;
-  for (const r of [...byMatch.values()].slice(0, 6)) {
+  for (const r of [...byMatch.values()].slice(0, 8)) {
     try {
+      const e = await espnResult(String(r.match_id));
+      if (e.state === 'cancelled' || (e.state === 'open' && r.triggered_at < giveUp)) {
+        await db.from('triggered_matches').update({ match_status: 'cancelled' }).eq('match_id', r.match_id).eq('match_status', 'LIVE');
+        continue;
+      }
+      if (e.state === 'finished' && e.score && e.score[0] >= r.score_home && e.score[1] >= r.score_away) {
+        await db.from('triggered_matches')
+          .update({ match_status: 'finished', final_score_home: e.score[0], final_score_away: e.score[1], ...(e.ht ? { ht_score_home: e.ht[0], ht_score_away: e.ht[1] } : {}) })
+          .eq('match_id', r.match_id)
+          .eq('match_status', 'LIVE');
+        await autoRate(db, String(r.match_id), e.score, e.ht ?? null).catch(() => undefined);
+        settled++;
+        continue;
+      }
+      if (r.triggered_at < recent) continue; // the Bzzoiro fixture lookup costs quota: only for recent picks
       const day = r.triggered_at.slice(0, 10);
       const prev = new Date(new Date(day).getTime() - 86400_000).toISOString().slice(0, 10);
       const fixtures = [...await getFixtures(day, day), ...await getFixtures(prev, prev)];

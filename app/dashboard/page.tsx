@@ -11,6 +11,8 @@ import { confidenceEmoji, goalConfidence, judgeRuleOf, likelyScorer, pickOutcome
 import { MomentumSpark } from '@/components/live/Momentum';
 import { minuteLabel } from '@/components/live/MatchList';
 import type { MatchRow } from '@/lib/match-types';
+import { useMatchSheet } from '@/components/match/MatchSheetProvider';
+import { scoreNow } from '@/lib/pick-view';
 import type { RankedWatchItem } from '@/lib/watchlist';
 
 // Overview: what is happening now for *your* filters, what starts soon, how your picks did.
@@ -96,8 +98,9 @@ function LiveCard({ m, filters }: { m: MatchRow; filters: string[] }) {
   const conf = confidenceOf(m);
   const side = likelyScorer(m);
   const share = m.pressure === null ? null : Math.round(Math.min(100, Math.max(0, 50 + m.pressure / 2)));
+  const { openMatch } = useMatchSheet();
   return (
-    <Link href={`/dashboard/live?match=${m.id}`} className="block rounded-xl bg-white/[0.04] border border-white/[0.06] hover:border-accent-cyan/40 p-3 transition-colors">
+    <button type="button" onClick={() => openMatch(m.id, { row: m })} className="block w-full text-left rounded-xl bg-white/[0.04] border border-white/[0.06] hover:border-accent-cyan/40 p-3 transition-colors">
       <div className="flex items-center justify-between text-[11px] text-text-muted mb-1.5">
         <span className="truncate">{m.league}{m.country ? ` · ${m.country}` : ''}</span>
         <span className="font-mono text-accent-green shrink-0 ml-2">{minuteLabel(m)}</span>
@@ -129,7 +132,7 @@ function LiveCard({ m, filters }: { m: MatchRow; filters: string[] }) {
       {filters.length > 0 && (
         <p className="text-[11px] text-accent-cyan mt-2 truncate">🎯 {filters[0]}{filters.length > 1 ? ` +${filters.length - 1} more` : ''}</p>
       )}
-    </Link>
+    </button>
   );
 }
 
@@ -141,6 +144,7 @@ export default function DashboardPage() {
   const [today, setToday] = useState<MatchRow[] | null>(null);
   const [watch, setWatch] = useState<RankedWatchItem[] | null>(null);
   const { matches, data, error, loading } = useLiveMatches(true);
+  const { openMatch } = useMatchSheet();
 
   useEffect(() => {
     const u = authHelpers.getCurrentUser();
@@ -267,7 +271,7 @@ export default function DashboardPage() {
             </section>
 
             <section className="glass-card">
-              <SectionTitle icon={Flame} title="Recent picks" href="/dashboard/live?view=picks" />
+              <SectionTitle icon={Flame} title="Recent picks" href="/dashboard/history" linkLabel="Pick history" />
               {picks === null ? (
                 <div className="space-y-2">{[0, 1, 2].map((i) => <div key={i} className="skeleton h-12 rounded-lg" />)}</div>
               ) : recent.length === 0 ? (
@@ -279,8 +283,10 @@ export default function DashboardPage() {
                     const last = g[g.length - 1];
                     const o = judge(g.find((p) => judge(p) !== 'skip') ?? first);
                     const names = [...new Set(g.map((p) => p.filter_name))];
+                    const now = scoreNow(last, matches.find((x) => String(x.id) === String(first.match_id)));
                     return (
-                      <li key={first.match_id} className="py-2.5 flex items-center gap-3">
+                      <li key={first.match_id}>
+                        <button type="button" onClick={() => openMatch(first.match_id, { tab: 'picks' })} className="w-full text-left py-2.5 flex items-center gap-3 hover:bg-white/[0.03]">
                         <span className={`grid place-items-center w-7 h-7 rounded-full text-sm shrink-0 ${o === 'win' ? 'bg-accent-green/15 text-accent-green' : o === 'loss' ? 'bg-accent-red/15 text-accent-red' : 'bg-glass-light text-text-muted'}`}>
                           {o === 'win' ? '✓' : o === 'loss' ? '✗' : '…'}
                         </span>
@@ -288,10 +294,17 @@ export default function DashboardPage() {
                           <p className="text-sm font-medium truncate">{first.home_team} – {first.away_team}</p>
                           <p className="text-[11px] text-text-muted truncate">
                             {first.match_time}&apos; at {first.score_home}-{first.score_away}
-                            {last.final_score_home !== null ? ` · FT ${last.final_score_home}-${last.final_score_away}` : ' · in play'}
+                            {now.state === 'ft' ? ` · FT ${now.score?.[0]}-${now.score?.[1]}` : ''}
                             {' · '}{names[0]}{names.length > 1 ? ` +${names.length - 1}` : ''}
                           </p>
                         </div>
+                        {now.state === 'live' || now.state === 'ht' ? (
+                          <span className="shrink-0 text-right">
+                            <span className="block text-sm font-bold tabular-nums">{now.score?.[0]}-{now.score?.[1]}</span>
+                            <span className="block text-[10px] font-semibold text-accent-green">{now.label}</span>
+                          </span>
+                        ) : now.state === 'unknown' ? <span className="shrink-0 text-[10px] text-accent-amber">in play</span> : null}
+                        </button>
                       </li>
                     );
                   })}

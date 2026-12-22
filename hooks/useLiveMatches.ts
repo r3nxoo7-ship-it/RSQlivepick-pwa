@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { LiveSnapshot, MatchRow } from '@/lib/match-types';
+import { publishLive } from '@/lib/live-store';
 
 /** fetch that gives up after `ms` (a hanging request on a phone must not block the page forever) */
 function fetchWithTimeout(url: string, init: RequestInit = {}, ms = 12000) {
