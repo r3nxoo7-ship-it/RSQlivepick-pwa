@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { getEventResult, getFixtures, getLiveSnapshot, getSubstitutions, loadExtras } from '@/lib/server/bsd';
-import { confidenceEmoji, goalConfidence, likelyScorer } from '@/lib/confidence';
+import { confidenceEmoji, goalConfidence, judgeRuleOf, likelyScorer, pickOutcome } from '@/lib/confidence';
 import { evaluateFilter, isConsensusFilter, onlyNeedsData, type Need } from '@/lib/filters/engine';
 import type { MatchRow } from '@/lib/match-types';
 
@@ -27,11 +27,15 @@ async function autoRate(db: Db, matchId: string, final: [number, number]) {
     .select('id,user_id,filter_id,filter_name,match_time,score_home,score_away')
     .eq('match_id', matchId)
     .is('user_feedback', null);
-  const rows = ((data ?? []) as any[]).filter((r) => !/under/i.test(r.filter_name ?? '') && r.match_time != null);
+  const all = ((data ?? []) as any[]).filter((r) => r.match_time != null);
+  if (!all.length) return;
+  const { data: fl } = await db.from('filters').select('id,conditions').in('id', [...new Set(all.map((r) => r.filter_id))]);
+  const rules = new Map(((fl ?? []) as any[]).map((f) => [f.id, judgeRuleOf(f.conditions)]));
+  const result = (r: any) => pickOutcome({ ...r, final_score_home: final[0], final_score_away: final[1] }, rules.get(r.filter_id));
+  const rows = all.filter((r) => result(r) === 'win' || result(r) === 'loss');
   if (!rows.length) return;
-  const verdict = (r: any) => final[0] + final[1] - (r.score_home ?? 0) - (r.score_away ?? 0) >= (r.match_time < 50 ? 2 : 1);
   for (const v of [true, false]) {
-    const ids = rows.filter((r) => verdict(r) === v).map((r) => r.id);
+    const ids = rows.filter((r) => (result(r) === 'win') === v).map((r) => r.id);
     if (ids.length) await db.from('triggered_matches').update({ user_feedback: v, auto_success: v, feedback_at: null }).in('id', ids).is('user_feedback', null);
   }
   // keep each filter's win rate in step (same formula as manual ratings)

@@ -49,13 +49,27 @@ export function likelyScorer(m: {
   return lean >= 8 ? 'home' : lean <= -8 ? 'away' : null;
 }
 
-/** Your 👍 rule: a pick before 50' needs 2+ more goals, from 50' on 1+. Under-filters are not judged. */
+/** A filter's own way of judging its picks: how many goals may come after the alert. */
+export interface JudgeRule { min?: number; max?: number }
+
+/** Reads a filter's rule from its conditions (`outcome.goals_after`), if it has one. */
+export function judgeRuleOf(conditions: Record<string, any> | null | undefined): JudgeRule | null {
+  const r = conditions?.outcome?.goals_after;
+  if (!r || (r.min == null && r.max == null)) return null;
+  return { ...(r.min != null ? { min: Number(r.min) } : {}), ...(r.max != null ? { max: Number(r.max) } : {}) };
+}
+
+/**
+ * Your 👍 rule: a pick before 50' needs 2+ more goals, from 50' on 1+. Under-filters are not judged,
+ * unless the filter has its own rule (e.g. "at most 1 more goal").
+ */
 export function pickOutcome(p: {
   filter_name: string; match_time: number; score_home: number; score_away: number;
   final_score_home: number | null; final_score_away: number | null;
-}): 'win' | 'loss' | 'pending' | 'skip' {
-  if (/under/i.test(p.filter_name)) return 'skip';
+}, rule?: JudgeRule | null): 'win' | 'loss' | 'pending' | 'skip' {
+  if (!rule && /under/i.test(p.filter_name)) return 'skip';
   if (p.final_score_home === null || p.final_score_away === null) return 'pending';
   const after = p.final_score_home + p.final_score_away - (p.score_home + p.score_away);
+  if (rule) return (rule.min == null || after >= rule.min) && (rule.max == null || after <= rule.max) ? 'win' : 'loss';
   return after >= (p.match_time < 50 ? 2 : 1) ? 'win' : 'loss';
 }
