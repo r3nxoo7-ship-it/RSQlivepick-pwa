@@ -427,7 +427,7 @@ export default function LivePage() {
             picks={pickCounts}
             onOpen={(m) => m.source !== 'espn' && setOpen(m)}
             onPin={togglePin}
-            showStats={(view === 'live' || view === 'picks' || view === 'ended') && !compact}
+            showStats={(view === 'live' || view === 'picks') && !compact}
           />
         ) : (
           <div className="glass-card p-10 text-center text-text-secondary">
