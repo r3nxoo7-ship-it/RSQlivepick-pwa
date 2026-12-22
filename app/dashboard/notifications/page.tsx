@@ -663,7 +663,7 @@ export default function NotificationSettingsPage() {
                       <span className="flex-shrink-0 w-6 h-6 rounded-full bg-accent-cyan/20 text-accent-cyan flex items-center justify-center font-bold">2</span>
                       <div>
                         <p className="font-semibold mb-1">Get Your Chat ID</p>
-                        <p className="text-text-muted mb-2"><code className="px-2 py-0.5 rounded bg-glass-dark">/start</code> to the bot</p>
+                        <p className="text-text-muted mb-2"><code className="px-2 py-0.5 rounded bg-black/25">/start</code> to the bot</p>
                         <p className="text-text-muted">The bot will reply with your Chat ID</p>
                       </div>
                     </div>

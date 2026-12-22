@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { getEventResult, getFixtures, getLiveSnapshot, getSubstitutions, loadExtras } from '@/lib/server/bsd';
-import { confidenceEmoji, goalConfidence } from '@/lib/confidence';
+import { confidenceEmoji, goalConfidence, likelyScorer } from '@/lib/confidence';
 import { evaluateFilter, onlyNeedsData, type Need } from '@/lib/filters/engine';
 import type { MatchRow } from '@/lib/match-types';
 
@@ -104,14 +104,6 @@ function authorized(request: NextRequest) {
 
 function escapeHtml(s: string) {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-}
-
-/** Which side is more likely to score next: recent pressure first, then xG and shots on target. */
-function likelyScorer(m: MatchRow): 'home' | 'away' | null {
-  const s = m.stats;
-  let lean = m.pressure ?? 0;
-  if (s) lean += 30 * ((s.home.xg ?? 0) - (s.away.xg ?? 0)) + 4 * ((s.home.sot ?? 0) - (s.away.sot ?? 0));
-  return lean >= 8 ? 'home' : lean <= -8 ? 'away' : null;
 }
 
 function alertText(m: MatchRow, filterName: string, origin: string) {

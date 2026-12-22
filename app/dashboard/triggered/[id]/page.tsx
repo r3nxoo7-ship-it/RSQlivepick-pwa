@@ -458,7 +458,7 @@ export default function TriggeredMatchDetailsPage() {
 
             {/* Score Change Indicator */}
             {scoreChanged && (
-              <div className="mt-4 pt-4 border-t border-glass-light/30 text-center text-sm text-text-secondary">
+              <div className="mt-4 pt-4 border-t border-white/[0.08] text-center text-sm text-text-secondary">
                 <p>Triggered at score: <span className="font-semibold text-accent-cyan">{triggeredHomeScore}</span>-<span className="font-semibold text-accent-blue">{triggeredAwayScore}</span>
                   {triggeredMinute != null && <span className="text-text-muted"> ({triggeredMinute}&apos;)</span>}
                 </p>
@@ -467,7 +467,7 @@ export default function TriggeredMatchDetailsPage() {
 
             {/* Halftime / 2nd Half Score Breakdown */}
             {hasHalfTime && (
-              <div className="mt-4 pt-4 border-t border-glass-light/30">
+              <div className="mt-4 pt-4 border-t border-white/[0.08]">
                 <div className="flex items-center justify-center gap-6 text-sm">
                   <div className="text-center">
                     <p className="text-[10px] text-text-muted mb-1">1st Half</p>
@@ -505,7 +505,7 @@ export default function TriggeredMatchDetailsPage() {
             </h2>
 
             {/* Stats Tab Selector */}
-            <div className="flex gap-1 bg-glass-light/50 rounded-lg p-1">
+            <div className="flex gap-1 bg-white/[0.05] rounded-lg p-1">
               <button
                 onClick={() => setActiveStatsTab('full')}
                 className={`flex-1 px-3 py-2 rounded-md text-xs font-semibold transition ${
@@ -539,7 +539,7 @@ export default function TriggeredMatchDetailsPage() {
             </div>
 
             {stats ? (
-              <div className="space-y-3 p-4 rounded-lg bg-glass-dark border border-glass-light">
+              <div className="space-y-3 p-4 rounded-lg bg-black/25 border border-glass-light">
                 {activeStatsTab === 'full' && (
                   <>
                     <TriggeredStatRow label="Goals" home={homeScore} away={awayScore} />
@@ -688,7 +688,7 @@ export default function TriggeredMatchDetailsPage() {
                 )}
               </div>
             ) : (
-              <div className="p-4 rounded-lg bg-glass-dark border border-glass-light text-center">
+              <div className="p-4 rounded-lg bg-black/25 border border-glass-light text-center">
                 <p className="text-sm text-text-muted">Statistics not available for this match</p>
               </div>
             )}
@@ -707,7 +707,7 @@ export default function TriggeredMatchDetailsPage() {
                 Match Timeline
               </h2>
 
-              <div className="p-4 rounded-lg bg-glass-dark border border-glass-light">
+              <div className="p-4 rounded-lg bg-black/25 border border-glass-light">
                 <div className="space-y-2">
                   {incidents
                     .filter((inc: any) => {
@@ -798,7 +798,7 @@ export default function TriggeredMatchDetailsPage() {
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ delay: 0.4 }}
-            className="p-4 sm:p-6 rounded-lg bg-glass-dark border border-glass-light"
+            className="p-4 sm:p-6 rounded-lg bg-black/25 border border-glass-light"
           >
             <h2 className="text-lg sm:text-xl font-bold flex items-center gap-2 mb-4">
               <Trophy className="w-5 h-5 text-accent-amber" />

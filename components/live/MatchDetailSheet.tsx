@@ -126,9 +126,9 @@ export default function MatchDetailSheet({
   const pred = detail?.match.prediction ?? match.prediction;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end xl:items-stretch xl:justify-end" role="dialog" aria-modal="true">
+    <div className="fixed inset-0 z-[70] flex items-end xl:items-stretch xl:justify-end" role="dialog" aria-modal="true">
       <button className="absolute inset-0 bg-black/60" onClick={onClose} aria-label="Close" />
-      <div className="relative w-full xl:w-[30rem] max-h-[92vh] xl:max-h-none bg-primary-light border-t xl:border-t-0 xl:border-l border-glass-medium rounded-t-2xl xl:rounded-none flex flex-col animate-slide-up">
+      <div className="relative w-full xl:w-[30rem] max-h-[88vh] max-h-[88dvh] xl:max-h-none bg-primary-light border-t xl:border-t-0 xl:border-l border-glass-medium rounded-t-2xl xl:rounded-none flex flex-col animate-slide-up">
         <div className="xl:hidden mx-auto mt-2 h-1 w-10 rounded-full bg-glass-strong" />
         <header className="p-4 border-b border-glass-medium">
           <div className="flex items-center justify-between text-xs text-text-muted mb-2">

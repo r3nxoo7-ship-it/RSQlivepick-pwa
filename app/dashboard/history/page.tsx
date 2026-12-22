@@ -287,7 +287,7 @@ export default function HistoryTriggeredPage() {
           </div>
 
           {/* VIEW MODE TABS */}
-          <div className="flex gap-1 bg-glass-light/50 rounded-lg p-1">
+          <div className="flex gap-1 bg-white/[0.05] rounded-lg p-1">
             <button
               onClick={() => setViewMode('matches')}
               className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-md text-xs font-semibold transition ${

@@ -5,6 +5,7 @@
 // ============================================
 // Main layout with navigation for all dashboard pages
 
+import BottomNavBar from '@/components/BottomNavBar';
 import { useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
@@ -158,7 +159,7 @@ export default function DashboardLayout({
       </aside>
       
       {/* ========== MOBILE HEADER ========== */}
-      <div className="sticky top-0 z-40 flex items-center gap-x-4 glass-card border-b border-glass-medium px-4 py-4 shadow-lg lg:hidden backdrop-blur-xl">
+      <div className="sticky top-0 z-40 flex items-center gap-x-4 glass-card !bg-[#0d1230] !rounded-none border-b border-glass-medium px-4 py-4 shadow-lg lg:hidden backdrop-blur-xl">
         <button
           type="button"
           className="-m-2.5 p-2.5 text-text-secondary lg:hidden hover:text-accent-cyan transition-colors"
@@ -245,20 +246,15 @@ export default function DashboardLayout({
       
 
       {/* ========== MAIN CONTENT ========== */}
-      <main className="lg:pl-72">
-        <div className="min-h-screen pb-20 md:pb-0">
+      <main className="lg:pl-72 overflow-x-clip">
+        <div className="min-h-screen pb-[calc(5rem+env(safe-area-inset-bottom))] md:pb-0">
           {children}
         </div>
       </main>
 
       {/* ========== MOBILE BOTTOM NAV ========== */}
       {/* Only show on mobile (md:hidden) */}
-      <div className="md:hidden">
-        {/* Dynamically import to avoid SSR issues */}
-        {typeof window !== 'undefined' && (
-          require('@/components/BottomNavBar').default()
-        )}
-      </div>
+      <BottomNavBar />
     </div>
   );
 }
