@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { getEventResult, getFixtures, getLiveSnapshot, getSubstitutions, loadExtras } from '@/lib/server/bsd';
 import { confidenceEmoji, goalConfidence, likelyScorer } from '@/lib/confidence';
-import { evaluateFilter, onlyNeedsData, type Need } from '@/lib/filters/engine';
+import { evaluateFilter, isConsensusFilter, onlyNeedsData, type Need } from '@/lib/filters/engine';
 import type { MatchRow } from '@/lib/match-types';
 
 // Server-side scanner: runs every 1–2 minutes from an external free scheduler
@@ -106,7 +106,7 @@ function escapeHtml(s: string) {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-function alertText(m: MatchRow, filterName: string, origin: string) {
+function alertText(m: MatchRow, filterName: string, origin: string, agreement?: string) {
   const score = m.score ? `${m.score[0]}-${m.score[1]}` : '-';
   const s = m.stats;
   const side = likelyScorer(m);
@@ -126,6 +126,7 @@ function alertText(m: MatchRow, filterName: string, origin: string) {
     '',
     `⚽ ${team(m.home, 'home')}  <b>${score}</b>  ${team(m.away, 'away')}`,
     `🏆 ${escapeHtml(m.league)}${m.country ? ` (${escapeHtml(m.country)})` : ''} · ⏱️ ${m.status === 'ht' ? 'Half-time' : `${m.minute ?? '?'}'`}`,
+    agreement ? `🤝 ${escapeHtml(agreement.replace(/ \(needs.*\)$/, ''))}` : null,
     pressure,
     stats,
     '',
@@ -180,10 +181,12 @@ export async function GET(request: NextRequest) {
   }
 
   const hits: { m: MatchRow; f: (typeof filters)[number]; reasons: string[] }[] = [];
+  const baseFilters = filters.filter((f) => !isConsensusFilter(f));
+  const consensusFilters = filters.filter(isConsensusFilter);
   let extraLoads = 0;
   for (const original of live) {
     let m: MatchRow = original;
-    for (const f of filters) {
+    for (const f of baseFilters) {
       let r = evaluateFilter(m, f);
       // Everything else passes but odds / prediction / substitutions are missing:
       // load them for this match only (keeps the daily quota small) and check again.
@@ -202,14 +205,37 @@ export async function GET(request: NextRequest) {
       if (r.ok) hits.push({ m, f, reasons: r.matched });
     }
   }
+
+  // Picks already recorded for these matches: used to skip repeats, and to count agreement.
+  const matchIds = consensusFilters.length ? live.map((m) => String(m.id)) : [...new Set(hits.map((h) => String(h.m.id)))];
+  const { data: existing } = matchIds.length
+    ? await db.from('triggered_matches').select('user_id,filter_id,match_id,triggered_at').in('match_id', matchIds)
+    : { data: [] as any[] };
+
+  // "Filter agreement" filters: how many of the same user's filters hit this match now or in the last 10 minutes.
+  if (consensusFilters.length) {
+    const since = Date.now() - 10 * 60_000;
+    const agreeing = new Map<string, Set<string>>();
+    const add = (user: string, match: string, filter: string) => {
+      const k = `${user}|${match}`;
+      (agreeing.get(k) ?? agreeing.set(k, new Set()).get(k)!).add(filter);
+    };
+    const consensusIds = new Set(consensusFilters.map((f) => f.id));
+    for (const h of hits) add(h.f.user_id, String(h.m.id), h.f.id);
+    for (const e of (existing ?? []) as any[]) {
+      if (!consensusIds.has(e.filter_id) && Date.parse(e.triggered_at) >= since) add(e.user_id, String(e.match_id), e.filter_id);
+    }
+    for (const m of live) {
+      for (const f of consensusFilters) {
+        const agree = agreeing.get(`${f.user_id}|${m.id}`)?.size ?? 0;
+        const r = evaluateFilter(m, f, { agree });
+        if (r.ok) hits.push({ m, f, reasons: r.matched });
+      }
+    }
+  }
   if (!hits.length) return NextResponse.json({ ok: true, live: live.length, filters: filters.length, picks: 0, settled });
 
   // Skip picks already recorded (one alert per user + filter + match).
-  const matchIds = [...new Set(hits.map((h) => String(h.m.id)))];
-  const { data: existing } = await db
-    .from('triggered_matches')
-    .select('user_id,filter_id,match_id')
-    .in('match_id', matchIds);
   const seen = new Set((existing ?? []).map((e: any) => `${e.user_id}|${e.filter_id}|${e.match_id}`));
   const fresh = hits.filter((h) => !seen.has(`${h.f.user_id}|${h.f.id}|${h.m.id}`)).slice(0, MAX_SENDS_PER_RUN);
   if (!fresh.length) return NextResponse.json({ ok: true, live: live.length, filters: filters.length, picks: 0, settled });
@@ -240,7 +266,7 @@ export async function GET(request: NextRequest) {
     while (next < fresh.length) {
       const k = next++;
       const chat = wants[k];
-      if (chat) delivered[k] = await sendTelegram(chat, alertText(fresh[k].m, fresh[k].f.name, request.nextUrl.origin));
+      if (chat) delivered[k] = await sendTelegram(chat, alertText(fresh[k].m, fresh[k].f.name, request.nextUrl.origin, fresh[k].reasons.find((r) => r.includes('filters agree'))));
     }
   }));
   const sent = delivered.filter(Boolean).length;
