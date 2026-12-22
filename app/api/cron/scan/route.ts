@@ -219,6 +219,9 @@ async function prematchScan<F extends FilterLike>(filters: F[], wide: boolean) {
   return hits;
 }
 
+/** Links in alerts always open the main app, whichever domain the cron job calls. */
+const APP_ORIGIN = (process.env.APP_PUBLIC_URL || 'https://rs-qlivepick-pwa.vercel.app').replace(/\/$/, '');
+
 const KICKOFF_TZ = 'Europe/Bucharest';
 
 function formLine(name: string, f: TeamForm | null | undefined) {
@@ -398,7 +401,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({
       ok: true, dry: true, live: live.length, filters: filters.length, picks: fresh.length,
       wouldSend: fresh.map((h) => ({ filter: h.f.name, match: `${h.m.home} - ${h.m.away}`, minute: h.pre ? `kick-off ${h.m.kickoff}` : h.m.minute, reasons: h.reasons })),
-      ...(request.nextUrl.searchParams.get('text') === '1' ? { text: fresh.map((h) => (h.pre ? prematchText(h.m, h.f.name, request.nextUrl.origin) : alertText(h.m, h.f.name, request.nextUrl.origin))) } : {}),
+      ...(request.nextUrl.searchParams.get('text') === '1' ? { text: fresh.map((h) => (h.pre ? prematchText(h.m, h.f.name, APP_ORIGIN) : alertText(h.m, h.f.name, APP_ORIGIN))) } : {}),
     });
   }
 
@@ -423,8 +426,8 @@ export async function GET(request: NextRequest) {
       const k = next++;
       const chat = wants[k];
       if (chat) delivered[k] = await sendTelegram(chat, fresh[k].pre
-        ? prematchText(fresh[k].m, fresh[k].f.name, request.nextUrl.origin)
-        : alertText(fresh[k].m, fresh[k].f.name, request.nextUrl.origin, fresh[k].reasons.find((r) => r.includes('filters agree'))));
+        ? prematchText(fresh[k].m, fresh[k].f.name, APP_ORIGIN)
+        : alertText(fresh[k].m, fresh[k].f.name, APP_ORIGIN, fresh[k].reasons.find((r) => r.includes('filters agree'))));
     }
   }));
   const sent = delivered.filter(Boolean).length;

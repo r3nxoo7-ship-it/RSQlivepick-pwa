@@ -32,6 +32,7 @@ import AuthWrapper from '@/components/AuthWrapper';
 import { FilterFeedbackCard } from '@/components/FilterFeedbackCard';
 import { authHelpers, dbHelpers } from '@/lib/supabase';
 import type { Filter } from '@/lib/supabase';
+import FilterReport from '@/components/analytics/FilterReport';
 import {
   calculateAllFiltersStats,
   categorizeFilters,
@@ -57,7 +58,7 @@ export default function AnalyticsPage() {
   const [availableLeagues, setAvailableLeagues] = useState<string[]>([]);
 
   // Triggered Matches tab state
-  type AnalyticsTab = 'overview' | 'triggered';
+  type AnalyticsTab = 'overview' | 'filters' | 'triggered';
   type TriggeredViewMode = 'matches' | 'filters';
   const [activeTab, setActiveTab] = useState<AnalyticsTab>('overview');
   const [triggeredMatches, setTriggeredMatches] = useState<any[]>([]);
@@ -601,6 +602,17 @@ export default function AnalyticsPage() {
               Overview
             </button>
             <button
+              onClick={() => setActiveTab('filters')}
+              className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-md text-xs font-semibold transition ${
+                activeTab === 'filters'
+                  ? 'bg-accent-green/15 text-accent-green border border-accent-green/30'
+                  : 'text-text-muted hover:text-white'
+              }`}
+            >
+              <Target className="w-3.5 h-3.5" />
+              Filter report
+            </button>
+            <button
               onClick={() => setActiveTab('triggered')}
               className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-md text-xs font-semibold transition ${
                 activeTab === 'triggered'
@@ -617,6 +629,8 @@ export default function AnalyticsPage() {
               )}
             </button>
           </div>
+
+          {activeTab === 'filters' && userId && <FilterReport userId={userId} />}
 
           {/* ===== TRIGGERED MATCHES TAB ===== */}
           {activeTab === 'triggered' && (
