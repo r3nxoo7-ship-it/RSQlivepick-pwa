@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { ArrowRight, CalendarClock, Filter as FilterIcon, Flame, Radio, Target, Trophy } from 'lucide-react';
+import { ArrowRight, CalendarClock, Eye, Filter as FilterIcon, Flame, Radio, Target, Trophy } from 'lucide-react';
 import { authHelpers, dbHelpers, type Filter, type Pick } from '@/lib/supabase';
 import { fetchFixtures, useLiveMatches } from '@/hooks/useLiveMatches';
 import { scanMatches } from '@/lib/filters/engine';
@@ -11,6 +11,7 @@ import { confidenceEmoji, goalConfidence, likelyScorer, pickOutcome } from '@/li
 import { MomentumSpark } from '@/components/live/Momentum';
 import { minuteLabel } from '@/components/live/MatchList';
 import type { MatchRow } from '@/lib/match-types';
+import type { RankedWatchItem } from '@/lib/watchlist';
 
 // Overview: what is happening now for *your* filters, what starts soon, how your picks did.
 // Uses the same cached live feed as the Live board, so it adds no extra server work.
@@ -52,6 +53,42 @@ function SectionTitle({ icon: Icon, title, href, linkLabel }: { icon: typeof Rad
         </Link>
       )}
     </div>
+  );
+}
+
+function kickoffLabel(iso: string) {
+  const d = new Date(iso);
+  const today = new Date();
+  const tomorrow = new Date(); tomorrow.setDate(today.getDate() + 1);
+  const time = d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  if (d.toDateString() === today.toDateString()) return time;
+  if (d.toDateString() === tomorrow.toDateString()) return `Tom ${time}`;
+  return d.toLocaleDateString('en-GB', { weekday: 'short' }) + ' ' + time;
+}
+
+function WatchRow({ w }: { w: RankedWatchItem }) {
+  const p = w.prediction;
+  return (
+    <li className="rounded-lg px-2 py-2 hover:bg-white/[0.04]">
+      <div className="flex items-center gap-3">
+        <span className="text-xs font-mono text-accent-cyan w-14 shrink-0">{kickoffLabel(w.kickoff)}</span>
+        <div className="min-w-0 flex-1">
+          <p className="text-sm truncate">{w.home} – {w.away}</p>
+          <p className="text-[11px] text-text-muted truncate">{w.league}</p>
+        </div>
+      </div>
+      <div className="flex flex-wrap gap-1 mt-1.5 pl-[4.25rem]">
+        {p.pO25 !== null && <span className="text-[11px] px-1.5 py-0.5 rounded bg-accent-green/15 text-accent-green font-semibold tabular-nums">O2.5 {Math.round(p.pO25)}%</span>}
+        {p.pBtts !== null && <span className="text-[11px] px-1.5 py-0.5 rounded bg-accent-cyan/15 text-accent-cyan tabular-nums">BTTS {Math.round(p.pBtts)}%</span>}
+        {w.odds?.o25 && (
+          <span className={`text-[11px] px-1.5 py-0.5 rounded tabular-nums ${w.edge25 !== null && w.edge25 >= 5 ? 'bg-accent-amber/20 text-accent-amber font-semibold' : 'bg-white/[0.06] text-text-secondary'}`}>
+            O2.5 @{w.odds.o25.toFixed(2)}{w.edge25 !== null && w.edge25 >= 5 ? ` · +${w.edge25}% value` : ''}
+          </span>
+        )}
+        {w.leagueAdj >= 3 && <span className="text-[11px] px-1.5 py-0.5 rounded bg-accent-purple/15 text-accent-purple">⭐ strong league</span>}
+        {w.leagueAdj <= -4 && <span className="text-[11px] px-1.5 py-0.5 rounded bg-accent-red/15 text-accent-red">weak league</span>}
+      </div>
+    </li>
   );
 }
 
@@ -102,6 +139,7 @@ export default function DashboardPage() {
   const [filters, setFilters] = useState<Filter[]>([]);
   const [picks, setPicks] = useState<Pick[] | null>(null);
   const [today, setToday] = useState<MatchRow[] | null>(null);
+  const [watch, setWatch] = useState<RankedWatchItem[] | null>(null);
   const { matches, data, error, loading } = useLiveMatches(true);
 
   useEffect(() => {
@@ -114,6 +152,7 @@ export default function DashboardPage() {
       .then((j) => setPicks(j.matches ?? []))
       .catch(() => setPicks([]));
     fetchFixtures(new Date()).then(setToday).catch(() => setToday([]));
+    fetch('/api/watchlist').then((r) => r.json()).then((j) => setWatch(j.items ?? [])).catch(() => setWatch([]));
   }, [router]);
 
   const live = useMemo(() => matches.filter((m) => m.status === 'live' || m.status === 'ht'), [matches]);
@@ -258,6 +297,20 @@ export default function DashboardPage() {
           </div>
 
           <div className="space-y-5 min-w-0">
+            <section className="glass-card">
+              <SectionTitle icon={Eye} title="Watch next" href="/dashboard/live?view=upcoming" linkLabel="Fixtures" />
+              {watch === null ? (
+                <div className="space-y-2">{[0, 1, 2].map((i) => <div key={i} className="skeleton h-14 rounded-lg" />)}</div>
+              ) : watch.length === 0 ? (
+                <p className="text-sm text-text-muted text-center py-4">No model predictions for the next 30 hours yet.</p>
+              ) : (
+                <ul className="space-y-0.5">{watch.slice(0, 6).map((w) => <WatchRow key={w.id} w={w} />)}</ul>
+              )}
+              <p className="text-[11px] text-text-muted mt-2">
+                Upcoming matches most likely to bring goals: data model + bookmaker odds + your history per league. &quot;Value&quot; = model chance above the odds.
+              </p>
+            </section>
+
             <section className="glass-card">
               <SectionTitle icon={CalendarClock} title="Starting soon" href="/dashboard/live?view=upcoming" linkLabel="All fixtures" />
               {today === null ? (
