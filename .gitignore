@@ -21,3 +21,6 @@ public/swe-worker-*.js.map
 .vscode/mcp.json
 *.log
 __pycache__/
+
+# local data backups (personal, never commit)
+backups/

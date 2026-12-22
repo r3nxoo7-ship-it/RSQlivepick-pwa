@@ -2,6 +2,7 @@
 // The free token allows ~7,500 requests per day, so everything here is cached in
 // memory and the stats refresh rate adapts to the quota that is left.
 import 'server-only';
+import type { WatchItem } from '@/lib/watchlist';
 
 import {
   EMPTY_SIDE,
@@ -452,4 +453,43 @@ export async function getLeagues(): Promise<{ id: number; name: string; country:
   return [...map.entries()]
     .map(([id, l]) => ({ id, name: l.name, country: l.country }))
     .sort((a, b) => a.country.localeCompare(b.country) || a.name.localeCompare(b.name));
+}
+
+// ---------------------------------------------------------------- watch list
+
+/**
+ * Upcoming matches (next 30 hours) with the provider's pre-match model, plus odds for the
+ * best candidates. One request for the predictions list, at most `oddsFor` for odds; cached.
+ */
+export async function getWatchlistRaw(oddsFor: number[] = []): Promise<WatchItem[]> {
+  const list = await cached('watch:predictions', 30 * 60_000, async () => {
+    const leagueMap = await leagues();
+    const items: WatchItem[] = [];
+    let offset = 0;
+    for (let page = 0; page < 2; page++) {
+      const data = await bsd<Json>(`/predictions/?limit=200&offset=${offset}`);
+      const rows: Json[] = data.results ?? [];
+      for (const p of rows) {
+        const e = p.event;
+        const prediction = toPrediction(p);
+        if (!e?.id || !prediction || (e.status && e.status !== 'notstarted')) continue;
+        state.predictions.set(e.id, { at: Date.now(), value: prediction });
+        items.push({
+          id: e.id,
+          kickoff: e.event_date,
+          home: e.home_team,
+          away: e.away_team,
+          leagueId: e.league_id,
+          league: e.league_name ?? leagueMap.get(e.league_id)?.name ?? `League ${e.league_id}`,
+          prediction,
+          odds: null,
+        });
+      }
+      if (!data.next || !rows.length) break;
+      offset += rows.length;
+    }
+    return items;
+  });
+  if (oddsFor.length) await Promise.allSettled(oddsFor.slice(0, 6).map((id) => loadExtras(id, ['odds'])));
+  return list.map((w) => ({ ...w, odds: state.odds.get(w.id)?.value ?? null }));
 }
