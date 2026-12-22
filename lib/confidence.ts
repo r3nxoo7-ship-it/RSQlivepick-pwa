@@ -1,3 +1,6 @@
+import { judgeWith, normalizeJudge, type JudgeRule } from './judge';
+export type { JudgeRule } from './judge';
+
 // Chance of "one more goal" after a pick, learned from your own finished, rated picks
 // (34,000 picks, 6,200 match × minute observations up to Dec 2026).
 // Rule used: a pick before 50' wins with 2+ further goals, from 50' on with 1+.
@@ -49,27 +52,26 @@ export function likelyScorer(m: {
   return lean >= 8 ? 'home' : lean <= -8 ? 'away' : null;
 }
 
-/** A filter's own way of judging its picks: how many goals may come after the alert. */
-export interface JudgeRule { min?: number; max?: number }
-
-/** Reads a filter's rule from its conditions (`outcome.goals_after`), if it has one. */
+/** Reads a filter's own judging rule from its conditions (`outcome`), if it has one. */
 export function judgeRuleOf(conditions: Record<string, any> | null | undefined): JudgeRule | null {
-  const r = conditions?.outcome?.goals_after;
-  if (!r || (r.min == null && r.max == null)) return null;
-  return { ...(r.min != null ? { min: Number(r.min) } : {}), ...(r.max != null ? { max: Number(r.max) } : {}) };
+  return normalizeJudge(conditions?.outcome);
 }
 
 /**
  * Your 👍 rule: a pick before 50' needs 2+ more goals, from 50' on 1+. Under-filters are not judged,
- * unless the filter has its own rule (e.g. "at most 1 more goal").
+ * unless the filter has its own rule (e.g. "draw", "at most 1 more goal").
  */
 export function pickOutcome(p: {
   filter_name: string; match_time: number; score_home: number; score_away: number;
   final_score_home: number | null; final_score_away: number | null;
+  ht_score_home?: number | null; ht_score_away?: number | null;
 }, rule?: JudgeRule | null): 'win' | 'loss' | 'pending' | 'skip' {
   if (!rule && /under/i.test(p.filter_name)) return 'skip';
   if (p.final_score_home === null || p.final_score_away === null) return 'pending';
+  if (rule) {
+    const v = judgeWith(rule, { ...p, final_score_home: p.final_score_home, final_score_away: p.final_score_away });
+    return v === null ? 'skip' : v ? 'win' : 'loss';
+  }
   const after = p.final_score_home + p.final_score_away - (p.score_home + p.score_away);
-  if (rule) return (rule.min == null || after >= rule.min) && (rule.max == null || after <= rule.max) ? 'win' : 'loss';
   return after >= (p.match_time < 50 ? 2 : 1) ? 'win' : 'loss';
 }
