@@ -237,6 +237,16 @@ export function normalizeConditions(input: Conditions | null | undefined): Norma
       continue;
     }
 
+    if (key === 'outcome') {
+      const g = raw?.goals_after ?? {};
+      const min = g.min == null || g.min === '' ? undefined : Math.max(0, Math.round(Number(g.min)));
+      const max = g.max == null || g.max === '' ? undefined : Math.max(0, Math.round(Number(g.max)));
+      if ((min !== undefined && Number.isFinite(min)) || (max !== undefined && Number.isFinite(max))) {
+        out.outcome = { goals_after: { ...(min !== undefined ? { min } : {}), ...(max !== undefined ? { max } : {}) } };
+      }
+      continue;
+    }
+
     if (key === 'consensus') {
       const min = Math.round(Number(raw?.min ?? raw));
       if (Number.isFinite(min) && min >= 2) out.consensus = { min: Math.min(min, 30) };
@@ -324,6 +334,10 @@ export function describeConditions(input: Conditions | null | undefined): string
   if (c.pressure) {
     if (c.pressure.home) parts.push(`Home pressure ${fmt(c.pressure.home)}`);
     if (c.pressure.away) parts.push(`Away pressure ${fmt(c.pressure.away)}`);
+  }
+  if (c.outcome?.goals_after) {
+    const g = c.outcome.goals_after;
+    parts.push(`Judged: ${g.min != null && g.max != null ? `${g.min}–${g.max}` : g.max != null ? `at most ${g.max}` : `${g.min}+`} more goal${(g.max ?? g.min) === 1 ? '' : 's'}`);
   }
   if (c.consensus?.min) parts.push(`${c.consensus.min}+ of your filters agree`);
   if (c.leagues?.include?.length) parts.push(`Only ${c.leagues.include.length} chosen league${c.leagues.include.length === 1 ? '' : 's'}`);

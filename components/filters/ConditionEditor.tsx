@@ -172,6 +172,14 @@ export default function ConditionEditor({ value, onChange }: { value: Conditions
         </div>
       </Section>
 
+      <Section title="How picks are judged" hint="Goals after the alert that count as a win. Empty = your rule (before 50': 2+, after: 1+)" count={c.outcome ? 1 : 0}>
+        <div className="grid grid-cols-2 gap-2 max-w-xs">
+          <NumInput value={c.outcome?.goals_after?.min} onChange={(v) => update(['outcome', 'goals_after'], 'min', v)} placeholder="at least" label="At least this many more goals" />
+          <NumInput value={c.outcome?.goals_after?.max} onChange={(v) => update(['outcome', 'goals_after'], 'max', v)} placeholder="at most" label="At most this many more goals" />
+        </div>
+        <p className="text-xs text-text-muted mt-2">Example: an Asian -1 or under bet wins with at most 1 more goal → leave &quot;at least&quot; empty, &quot;at most&quot; = 1.</p>
+      </Section>
+
       <Section title="Filter agreement" hint="Fire only when this many of your other filters hit the same match" count={c.consensus ? 1 : 0}>
         <div className="flex items-center gap-3">
           <div className="w-24">

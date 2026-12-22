@@ -7,7 +7,7 @@ import { ArrowRight, CalendarClock, Eye, Filter as FilterIcon, Flame, Radio, Tar
 import { authHelpers, dbHelpers, type Filter, type Pick } from '@/lib/supabase';
 import { fetchFixtures, useLiveMatches } from '@/hooks/useLiveMatches';
 import { scanMatches } from '@/lib/filters/engine';
-import { confidenceEmoji, goalConfidence, likelyScorer, pickOutcome } from '@/lib/confidence';
+import { confidenceEmoji, goalConfidence, judgeRuleOf, likelyScorer, pickOutcome } from '@/lib/confidence';
 import { MomentumSpark } from '@/components/live/Momentum';
 import { minuteLabel } from '@/components/live/MatchList';
 import type { MatchRow } from '@/lib/match-types';
@@ -173,13 +173,16 @@ export default function DashboardPage() {
   }, [today]);
 
   // one judgement per match: its first pick, by your goal rule
+  const rules = useMemo(() => new Map(filters.map((f) => [f.id, judgeRuleOf(f.conditions)])), [filters]);
+  const judge = (p: Pick) => pickOutcome(p, rules.get(p.filter_id));
+
   const { recent, hitRate, judged, bestFilters } = useMemo(() => {
     const list = picks ?? [];
     const byMatch = new Map<string, Pick[]>();
     for (const p of list) byMatch.set(p.match_id, [...(byMatch.get(p.match_id) ?? []), p]);
     const groups = [...byMatch.values()].map((g) => g.sort((a, b) => a.triggered_at.localeCompare(b.triggered_at)));
     groups.sort((a, b) => b[b.length - 1].triggered_at.localeCompare(a[a.length - 1].triggered_at));
-    const outcomes = groups.map((g) => pickOutcome(g.find((p) => pickOutcome(p) !== 'skip') ?? g[0]));
+    const outcomes = groups.map((g) => judge(g.find((p) => judge(p) !== 'skip') ?? g[0]));
     const wins = outcomes.filter((o) => o === 'win').length;
     const done = outcomes.filter((o) => o === 'win' || o === 'loss').length;
 
@@ -189,7 +192,7 @@ export default function DashboardPage() {
       for (const p of g) {
         if (seen.has(p.filter_name)) continue;
         seen.add(p.filter_name);
-        const o = pickOutcome(p);
+        const o = judge(p);
         if (o !== 'win' && o !== 'loss') continue;
         const s = perFilter.get(p.filter_name) ?? { w: 0, n: 0 };
         s.n++; if (o === 'win') s.w++;
@@ -207,7 +210,8 @@ export default function DashboardPage() {
       judged: done,
       bestFilters: best,
     };
-  }, [picks]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [picks, rules]);
 
   const updated = data?.updatedAt ? Math.max(0, Math.round((Date.now() - data.updatedAt) / 1000)) : null;
 
@@ -273,7 +277,7 @@ export default function DashboardPage() {
                   {recent.map((g) => {
                     const first = g[0];
                     const last = g[g.length - 1];
-                    const o = pickOutcome(g.find((p) => pickOutcome(p) !== 'skip') ?? first);
+                    const o = judge(g.find((p) => judge(p) !== 'skip') ?? first);
                     const names = [...new Set(g.map((p) => p.filter_name))];
                     return (
                       <li key={first.match_id} className="py-2.5 flex items-center gap-3">

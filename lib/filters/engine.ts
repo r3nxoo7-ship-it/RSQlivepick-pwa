@@ -257,6 +257,8 @@ export function evaluateConditions(match: MatchRow, conditions: Record<string, a
       continue;
     }
 
+    if (key === 'outcome') continue; // how picks are judged afterwards; not a live condition
+
     if (key === 'consensus') {
       const min = Number(raw?.min ?? raw);
       if (!Number.isFinite(min) || min < 1) continue;
