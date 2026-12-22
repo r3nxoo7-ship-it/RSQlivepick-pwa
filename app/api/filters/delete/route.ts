@@ -1,6 +1,9 @@
 import { createClient } from '@supabase/supabase-js';
 import { NextRequest, NextResponse } from 'next/server';
 
+// database reads must never come from Next's fetch cache (it outlives deployments)
+export const fetchCache = 'default-no-store';
+
 // Force dynamic rendering - this route uses request parameters
 export const dynamic = 'force-dynamic';
 

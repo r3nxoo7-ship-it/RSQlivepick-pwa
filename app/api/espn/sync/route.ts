@@ -7,6 +7,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import * as espnSync from '@/lib/espn-sync';
 
+// database reads must never come from Next's fetch cache (it outlives deployments)
+export const fetchCache = 'default-no-store';
+
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
 

@@ -6,6 +6,9 @@ import { evaluateFilter, isConsensusFilter, isPrematchFilter, onlyNeedsData, typ
 import { formLetters, type TeamForm } from '@/lib/form';
 import type { MatchRow } from '@/lib/match-types';
 
+// database reads must never come from Next's fetch cache (it outlives deployments)
+export const fetchCache = 'default-no-store';
+
 // Server-side scanner: runs every 1–2 minutes from an external free scheduler
 // (cron-job.org), so alerts arrive even when nobody has the app open.
 // Vercel Hobby crons run only once a day, which is why it is triggered externally.

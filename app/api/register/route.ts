@@ -2,6 +2,9 @@ import { createClient } from '@supabase/supabase-js';
 import { NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
 
+// database reads must never come from Next's fetch cache (it outlives deployments)
+export const fetchCache = 'default-no-store';
+
 function isProfilesRelationError(msg: string): boolean {
   return /relation\s+["']?public\.profiles["']?\s+does\s+not\s+exist|relation\s+["']?profiles["']?\s+does\s+not\s+exist/i.test(msg);
 }

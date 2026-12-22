@@ -1,6 +1,9 @@
 import { createClient } from '@supabase/supabase-js';
 import { NextRequest, NextResponse } from 'next/server';
 
+// database reads must never come from Next's fetch cache (it outlives deployments)
+export const fetchCache = 'default-no-store';
+
 export const dynamic = 'force-dynamic';
 export const revalidate = 300; // Cache public filters for 5 minutes (they change infrequently)
 

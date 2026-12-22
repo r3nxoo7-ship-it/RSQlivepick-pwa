@@ -1,3 +1,6 @@
+
+// database reads must never come from Next's fetch cache (it outlives deployments)
+export const fetchCache = 'default-no-store';
 /**
  * API Route: /api/match-result
  * 

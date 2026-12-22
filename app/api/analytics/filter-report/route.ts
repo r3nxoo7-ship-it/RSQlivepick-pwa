@@ -2,6 +2,9 @@ import { createClient } from '@supabase/supabase-js';
 import { NextRequest, NextResponse } from 'next/server';
 import { judgeRuleOf, pickOutcome } from '@/lib/confidence';
 
+// database reads must never come from Next's fetch cache (it outlives deployments)
+export const fetchCache = 'default-no-store';
+
 export const dynamic = 'force-dynamic';
 export const maxDuration = 30;
 
