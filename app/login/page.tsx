@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { motion } from 'framer-motion';
-import { Lock, User, AlertCircle, Zap } from 'lucide-react';
+import { Lock, User, AlertCircle } from 'lucide-react';
 import { authHelpers } from '@/lib/supabase';
 
 export default function LoginPage() {
@@ -66,8 +66,8 @@ export default function LoginPage() {
             transition={{ delay: 0.2, duration: 0.5 }}
             className="inline-flex items-center gap-2 mb-4"
           >
-            <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-accent-cyan to-accent-amber flex items-center justify-center">
-              <Zap className="w-6 h-6 text-primary" />
+            <div className="w-14 h-14 rounded-2xl overflow-hidden shadow-lg shadow-accent-cyan/20">
+              <img src="/icons/icon-180.png" alt="R$Q" width={56} height={56} className="w-full h-full object-cover" />
             </div>
           </motion.div>
           
@@ -197,10 +197,10 @@ export default function LoginPage() {
           transition={{ delay: 0.8, duration: 0.5 }}
           className="mt-6 p-4 glass-card text-center"
         >
-          <p className="text-xs text-text-muted mb-2">© Derechos Reservados</p>
+          <p className="text-xs text-text-muted mb-2">© All rights reserved</p>
           <div className="space-y-1 text-xs text-text-secondary">
-            <p>Propiedad Intelectual Protegida</p>
-            <p>Todos los derechos reservados 2026</p>
+            <p>Private application</p>
+            <p>R$Q Football Scanner · 2026</p>
           </div>
         </motion.div>
       </motion.div>
