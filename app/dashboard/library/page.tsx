@@ -85,7 +85,7 @@ export default function PublicFiltersPage() {
       <motion.div
         initial={{ opacity: 0, y: -20 }}
         animate={{ opacity: 1, y: 0 }}
-        className="sticky top-20 md:top-28 z-40 bg-background/80 backdrop-blur-md border-b border-glass-light/20 py-4 md:py-6"
+        className="sticky top-20 md:top-28 z-40 bg-background/80 backdrop-blur-md border-b border-white/[0.06] py-4 md:py-6"
       >
         <div className="container mx-auto px-3 sm:px-4">
           <div className="flex items-center gap-2 sm:gap-3 mb-1 sm:mb-2">

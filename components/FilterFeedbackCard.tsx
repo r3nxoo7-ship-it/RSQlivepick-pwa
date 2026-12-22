@@ -210,7 +210,7 @@ export function FilterFeedbackCard({ filters, userId, onSuccessRateUpdated }: Fi
               <button
                 type="button"
                 onClick={() => toggleFilter(filter.id)}
-                className="w-full px-4 py-3 flex items-center justify-between hover:bg-glass-light/50 transition-colors"
+                className="w-full px-4 py-3 flex items-center justify-between hover:bg-white/[0.06] transition-colors"
               >
                 <div className="flex items-center gap-3 flex-1 min-w-0">
                   <ChevronDown
@@ -269,7 +269,7 @@ export function FilterFeedbackCard({ filters, userId, onSuccessRateUpdated }: Fi
                       return (
                         <div
                           key={match.id}
-                          className="px-4 py-3 flex items-center gap-3 hover:bg-glass-light/30 transition-colors"
+                          className="px-4 py-3 flex items-center gap-3 hover:bg-white/[0.04] transition-colors"
                         >
                           {/* Match info */}
                           <div className="flex-1 min-w-0">

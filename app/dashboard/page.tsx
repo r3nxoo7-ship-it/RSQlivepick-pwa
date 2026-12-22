@@ -1,341 +1,310 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import {
-  Activity,
-  TrendingUp,
-  Bell,
-  Filter as FilterIcon,
-  Zap,
-  ChevronDown,
-  Clock,
-  Radio,
-} from 'lucide-react';
-import AuthWrapper from '@/components/AuthWrapper';
-import PredictionsTable from '@/components/PredictionsTable';
-import { authHelpers, dbHelpers } from '@/lib/supabase';
-import type { Filter, TriggeredMatch } from '@/lib/supabase';
-import { getLiveMatches, getLiveAndUpcomingMatches, type LiveMatch } from '@/lib/unified-api';
+import { ArrowRight, CalendarClock, Filter as FilterIcon, Flame, Radio, Target, Trophy } from 'lucide-react';
+import { authHelpers, dbHelpers, type Filter, type Pick } from '@/lib/supabase';
+import { fetchFixtures, useLiveMatches } from '@/hooks/useLiveMatches';
+import { scanMatches } from '@/lib/filters/engine';
+import { confidenceEmoji, goalConfidence, likelyScorer, pickOutcome } from '@/lib/confidence';
+import { MomentumSpark } from '@/components/live/Momentum';
+import { minuteLabel } from '@/components/live/MatchList';
+import type { MatchRow } from '@/lib/match-types';
 
-// Group triggers by match_id, dedup by filter_id
-interface RecentMatchGroup {
-  matchId: string;
-  homeTeam: string;
-  awayTeam: string;
-  scoreHome: number | null;
-  scoreAway: number | null;
-  latestTriggerAt: string;
-  triggers: TriggeredMatch[];
+// Overview: what is happening now for *your* filters, what starts soon, how your picks did.
+// Uses the same cached live feed as the Live board, so it adds no extra server work.
+
+const greeting = () => {
+  const h = new Date().getHours();
+  return h < 5 ? 'Good night' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
+};
+
+const confidenceOf = (m: MatchRow) => {
+  const goals = m.score ? m.score[0] + m.score[1] : 0;
+  return goalConfidence(m.status === 'ht' ? 46 : m.minute, goals, m.leagueId);
+};
+
+const confidenceClass = (p: number) =>
+  p >= 75 ? 'bg-accent-green/15 text-accent-green' : p >= 60 ? 'bg-accent-amber/15 text-accent-amber' : 'bg-accent-red/15 text-accent-red';
+
+function Tile({ icon: Icon, value, label, tone, href }: { icon: typeof Radio; value: string | number; label: string; tone: string; href: string }) {
+  return (
+    <Link href={href} className="glass-card !p-3 flex items-center gap-3 hover:border-accent-cyan/40 transition-colors">
+      <span className={`grid place-items-center w-10 h-10 rounded-xl shrink-0 ${tone}`}>
+        <Icon className="w-5 h-5" />
+      </span>
+      <span className="min-w-0">
+        <span className="block text-2xl font-bold tabular-nums leading-none">{value}</span>
+        <span className="block text-[11px] uppercase tracking-wide text-text-muted mt-1 truncate">{label}</span>
+      </span>
+    </Link>
+  );
 }
 
-function groupRecentByMatch(matches: TriggeredMatch[]): RecentMatchGroup[] {
-  const map = new Map<string, RecentMatchGroup>();
-  for (const m of matches) {
-    const key = m.match_id;
-    if (!map.has(key)) {
-      map.set(key, {
-        matchId: key,
-        homeTeam: m.home_team,
-        awayTeam: m.away_team,
-        scoreHome: m.score_home,
-        scoreAway: m.score_away,
-        latestTriggerAt: m.triggered_at,
-        triggers: [],
-      });
-    }
-    const group = map.get(key)!;
-    if (!group.triggers.some(t => t.filter_id === m.filter_id)) {
-      group.triggers.push(m);
-    }
-    if (new Date(m.triggered_at) > new Date(group.latestTriggerAt)) {
-      group.latestTriggerAt = m.triggered_at;
-      if (m.score_home != null) group.scoreHome = m.score_home;
-      if (m.score_away != null) group.scoreAway = m.score_away;
-    }
-  }
-  return Array.from(map.values()).sort(
-    (a, b) => new Date(b.latestTriggerAt).getTime() - new Date(a.latestTriggerAt).getTime()
+function SectionTitle({ icon: Icon, title, href, linkLabel }: { icon: typeof Radio; title: string; href?: string; linkLabel?: string }) {
+  return (
+    <div className="flex items-center justify-between mb-3">
+      <h2 className="font-semibold flex items-center gap-2"><Icon className="w-4 h-4 text-accent-cyan" />{title}</h2>
+      {href && (
+        <Link href={href} className="text-xs text-accent-cyan flex items-center gap-1">
+          {linkLabel ?? 'See all'} <ArrowRight className="w-3 h-3" />
+        </Link>
+      )}
+    </div>
+  );
+}
+
+function LiveCard({ m, filters }: { m: MatchRow; filters: string[] }) {
+  const conf = confidenceOf(m);
+  const side = likelyScorer(m);
+  const share = m.pressure === null ? null : Math.round(Math.min(100, Math.max(0, 50 + m.pressure / 2)));
+  return (
+    <Link href={`/dashboard/live?match=${m.id}`} className="block rounded-xl bg-white/[0.04] border border-white/[0.06] hover:border-accent-cyan/40 p-3 transition-colors">
+      <div className="flex items-center justify-between text-[11px] text-text-muted mb-1.5">
+        <span className="truncate">{m.league}{m.country ? ` · ${m.country}` : ''}</span>
+        <span className="font-mono text-accent-green shrink-0 ml-2">{minuteLabel(m)}</span>
+      </div>
+      <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
+        <p className={`text-sm text-right truncate ${side === 'home' ? 'font-bold text-white' : 'text-text-secondary'}`}>
+          {side === 'home' && '🔥 '}{m.home}
+        </p>
+        <p className="text-lg font-bold tabular-nums px-1">{m.score ? `${m.score[0]}-${m.score[1]}` : '-'}</p>
+        <p className={`text-sm truncate ${side === 'away' ? 'font-bold text-white' : 'text-text-secondary'}`}>
+          {m.away}{side === 'away' && ' 🔥'}
+        </p>
+      </div>
+      <div className="flex items-center gap-2 mt-2">
+        {m.momentum && m.momentum.length > 2 && <MomentumSpark values={m.momentum} width={88} height={22} />}
+        {share !== null ? (
+          <div className="flex-1 h-1.5 rounded-full bg-accent-amber/40 overflow-hidden" title="Pressure, last 10 minutes">
+            <div className="h-full bg-accent-cyan" style={{ width: `${share}%` }} />
+          </div>
+        ) : (
+          <span className="flex-1 text-[11px] text-text-muted">No live stats for this match yet</span>
+        )}
+        {conf && (
+          <span className={`text-xs font-bold px-2 py-0.5 rounded-full tabular-nums shrink-0 ${confidenceClass(conf.percent)}`}>
+            {conf.percent}%
+          </span>
+        )}
+      </div>
+      {filters.length > 0 && (
+        <p className="text-[11px] text-accent-cyan mt-2 truncate">🎯 {filters[0]}{filters.length > 1 ? ` +${filters.length - 1} more` : ''}</p>
+      )}
+    </Link>
   );
 }
 
 export default function DashboardPage() {
   const router = useRouter();
-
-  const [user, setUser] = useState<any>(null);
-  const [loading, setLoading] = useState(true);
-  const [todayMatches, setTodayMatches] = useState<LiveMatch[]>([]);
-
-  const [stats, setStats] = useState({
-    activeFilters: 0,
-    withNotifications: 0,
-    liveMatches: 0,
-    totalMatches: 0,
-    todayTriggers: 0,
-  });
-  const [recentTriggers, setRecentTriggers] = useState<TriggeredMatch[]>([]);
-  const [expandedMatch, setExpandedMatch] = useState<string | null>(null);
-
-  const loadDashboardData = useCallback(async () => {
-    setLoading(true);
-    try {
-      const currentUser = authHelpers.getCurrentUser();
-      if (!currentUser) {
-        router.push('/login');
-        return;
-      }
-      setUser(currentUser);
-
-      // Load filters
-      const userFilters = await dbHelpers.getUserFilters(currentUser.id);
-
-      // Load matches - try separated first for today's upcoming
-      let allMatches: LiveMatch[] = [];
-      try {
-        const separated = await getLiveAndUpcomingMatches();
-        if (separated.upcoming.length > 0 || separated.live.length > 0) {
-          allMatches = [...separated.live, ...separated.upcoming];
-        } else {
-          allMatches = await getLiveMatches();
-        }
-      } catch {
-        try { allMatches = await getLiveMatches(); } catch { /* ignore */ }
-      }
-
-      // Filter to today's matches only for predictions table
-      const today = new Date();
-      today.setHours(0, 0, 0, 0);
-      const tomorrow = new Date(today);
-      tomorrow.setDate(tomorrow.getDate() + 1);
-
-      const todayOnly = allMatches.filter(m => {
-        const matchDate = m.fixture?.date ? new Date(m.fixture.date) : null;
-        return matchDate && matchDate >= today && matchDate < tomorrow;
-      });
-      setTodayMatches(todayOnly);
-
-      // Count actually live matches
-      const actuallyLive = allMatches.filter(m => {
-        const status = m.fixture?.status?.short;
-        return status === 'LIVE' || status === '1H' || status === '2H' || status === 'HT';
-      });
-
-      const activeFilters = userFilters.filter(f => f.is_active);
-      const withNotifications = userFilters.filter(f => f.is_active && f.notification_enabled);
-      const totalTriggers = userFilters.reduce((sum, f) => sum + (f.trigger_count || 0), 0);
-
-      setStats({
-        activeFilters: activeFilters.length,
-        withNotifications: withNotifications.length,
-        liveMatches: actuallyLive.length,
-        totalMatches: allMatches.length,
-        todayTriggers: totalTriggers,
-      });
-
-      // Load recent triggered matches
-      try {
-        const params = new URLSearchParams({
-          user_id: currentUser.id,
-          range: '7d',
-          limit: '5',
-        });
-        const trigRes = await fetch(`/api/triggered-matches/list?${params}`);
-        const trigResult = await trigRes.json();
-        setRecentTriggers(trigResult.matches || []);
-      } catch {
-        // ignore
-      }
-
-    } catch (err) {
-      console.error('Error loading dashboard:', err);
-    } finally {
-      setLoading(false);
-    }
-  }, [router]);
+  const [user, setUser] = useState<ReturnType<typeof authHelpers.getCurrentUser>>(null);
+  const [filters, setFilters] = useState<Filter[]>([]);
+  const [picks, setPicks] = useState<Pick[] | null>(null);
+  const [today, setToday] = useState<MatchRow[] | null>(null);
+  const { matches, data, error, loading } = useLiveMatches(true);
 
   useEffect(() => {
-    loadDashboardData();
-  }, [loadDashboardData]);
+    const u = authHelpers.getCurrentUser();
+    if (!u) { router.push('/login'); return; }
+    setUser(u);
+    dbHelpers.getUserFilters(u.id).then(setFilters);
+    fetch(`/api/triggered-matches/list?user_id=${encodeURIComponent(u.id)}&range=7d&limit=1000`, { cache: 'no-store' })
+      .then((r) => r.json())
+      .then((j) => setPicks(j.matches ?? []))
+      .catch(() => setPicks([]));
+    fetchFixtures(new Date()).then(setToday).catch(() => setToday([]));
+  }, [router]);
 
-  const getGreeting = () => {
-    const hour = new Date().getHours();
-    if (hour < 12) return 'Good morning';
-    if (hour < 18) return 'Good afternoon';
-    return 'Good evening';
-  };
+  const live = useMemo(() => matches.filter((m) => m.status === 'live' || m.status === 'ht'), [matches]);
+  const active = useMemo(() => filters.filter((f) => f.is_active), [filters]);
+  const hits = useMemo(() => scanMatches(live, active), [live, active]);
 
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-primary flex items-center justify-center">
-        <div className="text-center">
-          <div className="w-16 h-16 rounded-full border-4 border-accent-cyan border-t-transparent animate-spin mx-auto mb-4" />
-          <p className="text-text-secondary font-display">Loading dashboard...</p>
-        </div>
-      </div>
-    );
-  }
+  const yourLive = useMemo(
+    () => live.filter((m) => hits.has(m.id)).sort((a, b) => (confidenceOf(b)?.percent ?? 0) - (confidenceOf(a)?.percent ?? 0)),
+    [live, hits]
+  );
+  const hottest = useMemo(
+    () => live.filter((m) => m.stats).sort((a, b) => (confidenceOf(b)?.percent ?? 0) - (confidenceOf(a)?.percent ?? 0)).slice(0, 4),
+    [live]
+  );
+  const soon = useMemo(() => {
+    const now = Date.now();
+    return (today ?? []).filter((m) => m.status === 'upcoming' && Date.parse(m.kickoff) > now - 5 * 60_000).slice(0, 6);
+  }, [today]);
 
-  const recentGroups = groupRecentByMatch(recentTriggers);
+  // one judgement per match: its first pick, by your goal rule
+  const { recent, hitRate, judged, bestFilters } = useMemo(() => {
+    const list = picks ?? [];
+    const byMatch = new Map<string, Pick[]>();
+    for (const p of list) byMatch.set(p.match_id, [...(byMatch.get(p.match_id) ?? []), p]);
+    const groups = [...byMatch.values()].map((g) => g.sort((a, b) => a.triggered_at.localeCompare(b.triggered_at)));
+    groups.sort((a, b) => b[b.length - 1].triggered_at.localeCompare(a[a.length - 1].triggered_at));
+    const outcomes = groups.map((g) => pickOutcome(g.find((p) => pickOutcome(p) !== 'skip') ?? g[0]));
+    const wins = outcomes.filter((o) => o === 'win').length;
+    const done = outcomes.filter((o) => o === 'win' || o === 'loss').length;
+
+    const perFilter = new Map<string, { w: number; n: number }>();
+    for (const g of groups) {
+      const seen = new Set<string>();
+      for (const p of g) {
+        if (seen.has(p.filter_name)) continue;
+        seen.add(p.filter_name);
+        const o = pickOutcome(p);
+        if (o !== 'win' && o !== 'loss') continue;
+        const s = perFilter.get(p.filter_name) ?? { w: 0, n: 0 };
+        s.n++; if (o === 'win') s.w++;
+        perFilter.set(p.filter_name, s);
+      }
+    }
+    const best = [...perFilter.entries()]
+      .filter(([, s]) => s.n >= 5)
+      .map(([name, s]) => ({ name, rate: Math.round((100 * s.w) / s.n), n: s.n }))
+      .sort((a, b) => b.rate - a.rate || b.n - a.n)
+      .slice(0, 3);
+    return {
+      recent: groups.slice(0, 5),
+      hitRate: done ? Math.round((100 * wins) / done) : null,
+      judged: done,
+      bestFilters: best,
+    };
+  }, [picks]);
+
+  const updated = data?.updatedAt ? Math.max(0, Math.round((Date.now() - data.updatedAt) / 1000)) : null;
 
   return (
-    <AuthWrapper>
-      <div className="min-h-screen bg-primary p-4 sm:p-6 text-text-primary">
-        <div className="max-w-7xl mx-auto space-y-6">
-
-          {/* HEADER */}
-          <div className="flex justify-between items-end">
-            <div>
-              <h1 className="text-2xl sm:text-3xl md:text-4xl font-display font-bold gradient-text mb-1">
-                {getGreeting()}, {user?.full_name || user?.username || 'User'}!
-              </h1>
-              <p className="text-text-secondary text-sm">Your betting command center</p>
-            </div>
-            <div className="hidden md:flex items-center gap-2 text-accent-green text-xs font-bold">
-              <div className="w-2 h-2 rounded-full bg-accent-green animate-pulse" />
-              ONLINE
-            </div>
+    <div className="min-h-screen bg-primary p-4 sm:p-6 text-text-primary">
+      <div className="max-w-6xl mx-auto space-y-5 min-w-0">
+        <header className="flex items-end justify-between gap-3">
+          <div className="min-w-0">
+            <h1 className="text-2xl sm:text-3xl font-display font-bold gradient-text truncate">
+              {greeting()}, {user?.full_name || user?.username || 'there'}
+            </h1>
+            <p className="text-text-secondary text-sm mt-0.5">
+              {live.length > 0
+                ? `${live.length} match${live.length === 1 ? '' : 'es'} live · ${yourLive.length} for your filters`
+                : 'No matches live right now'}
+            </p>
           </div>
+          <span className={`flex items-center gap-1.5 text-[11px] font-semibold shrink-0 ${error ? 'text-accent-red' : 'text-accent-green'}`}>
+            <span className={`w-2 h-2 rounded-full ${error ? 'bg-accent-red' : 'bg-accent-green animate-pulse'}`} />
+            {error ? 'Data delayed' : updated !== null ? `Live · ${updated}s ago` : 'Connecting…'}
+          </span>
+        </header>
 
-          {/* COMPACT STATS ROW */}
-          <div className="grid grid-cols-3 sm:grid-cols-5 gap-2 sm:gap-3">
-            <button
-              onClick={() => router.push('/dashboard/live')}
-              className="glass-card p-3 text-center hover:border-accent-green/40 transition-colors group"
-            >
-              <Radio className="w-4 h-4 text-accent-green mx-auto mb-1 group-hover:animate-pulse" />
-              <div className="text-xl sm:text-2xl font-bold text-accent-green">{stats.liveMatches}</div>
-              <div className="text-[10px] sm:text-xs text-text-muted uppercase tracking-wide">Live</div>
-            </button>
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3">
+          <Tile icon={Radio} value={loading && !data ? '…' : live.length} label="Live now" tone="bg-accent-green/15 text-accent-green" href="/dashboard/live" />
+          <Tile icon={Target} value={yourLive.length} label="Your filters" tone="bg-accent-cyan/15 text-accent-cyan" href="/dashboard/live?view=picks" />
+          <Tile icon={FilterIcon} value={active.length} label={`Filters · ${active.filter((f) => f.telegram_enabled).length} Telegram`} tone="bg-accent-amber/15 text-accent-amber" href="/dashboard/filters" />
+          <Tile icon={Trophy} value={hitRate === null ? '–' : `${hitRate}%`} label={`Hit rate 7d · ${judged}`} tone="bg-accent-purple/15 text-accent-purple" href="/dashboard/analytics" />
+        </div>
 
-            <button
-              onClick={() => router.push('/dashboard/live')}
-              className="glass-card p-3 text-center hover:border-accent-cyan/40 transition-colors"
-            >
-              <Activity className="w-4 h-4 text-accent-cyan mx-auto mb-1" />
-              <div className="text-xl sm:text-2xl font-bold text-accent-cyan">{stats.totalMatches}</div>
-              <div className="text-[10px] sm:text-xs text-text-muted uppercase tracking-wide">Scanning</div>
-            </button>
-
-            <button
-              onClick={() => router.push('/dashboard/filters')}
-              className="glass-card p-3 text-center hover:border-accent-amber/40 transition-colors"
-            >
-              <FilterIcon className="w-4 h-4 text-accent-amber mx-auto mb-1" />
-              <div className="text-xl sm:text-2xl font-bold text-accent-amber">{stats.activeFilters}</div>
-              <div className="text-[10px] sm:text-xs text-text-muted uppercase tracking-wide">Filters</div>
-            </button>
-
-            <button
-              onClick={() => router.push('/dashboard/notifications')}
-              className="glass-card p-3 text-center hover:border-accent-purple/40 transition-colors"
-            >
-              <Bell className="w-4 h-4 text-accent-purple mx-auto mb-1" />
-              <div className="text-xl sm:text-2xl font-bold text-accent-purple">{stats.withNotifications}</div>
-              <div className="text-[10px] sm:text-xs text-text-muted uppercase tracking-wide">Alerts</div>
-            </button>
-
-            <button
-              onClick={() => router.push('/dashboard/history')}
-              className="glass-card p-3 text-center hover:border-accent-blue/40 transition-colors col-span-3 sm:col-span-1"
-            >
-              <TrendingUp className="w-4 h-4 text-accent-blue mx-auto mb-1" />
-              <div className="text-xl sm:text-2xl font-bold text-accent-blue">{stats.todayTriggers}</div>
-              <div className="text-[10px] sm:text-xs text-text-muted uppercase tracking-wide">Triggers</div>
-            </button>
-          </div>
-
-          {/* TODAY'S PREDICTIONS TABLE */}
-          <PredictionsTable matches={todayMatches} />
-
-          {/* RECENT ACTIVITY */}
-          <div className="glass-card p-4 sm:p-6">
-            <h3 className="text-base sm:text-lg font-bold mb-4 flex items-center gap-2">
-              <Zap className="text-accent-cyan w-5 h-5" /> Recent Activity
-            </h3>
-            <div className="space-y-2">
-              {recentGroups.length === 0 ? (
-                <p className="text-text-secondary italic text-sm text-center py-6">
-                  No recent triggers. Triggers appear when live matches meet your filter conditions.
+        <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] gap-5 items-start">
+          <div className="space-y-5 min-w-0">
+            <section className="glass-card">
+              <SectionTitle icon={Target} title={yourLive.length ? 'Live now for your filters' : 'Hottest live matches'} href="/dashboard/live" linkLabel="Live board" />
+              {loading && !data ? (
+                <div className="space-y-2">{[0, 1, 2].map((i) => <div key={i} className="skeleton h-24 rounded-xl" />)}</div>
+              ) : (yourLive.length ? yourLive : hottest).length === 0 ? (
+                <p className="text-sm text-text-muted text-center py-6">
+                  Nothing live at the moment. The server keeps scanning every 2 minutes and alerts you on Telegram.
                 </p>
               ) : (
-                recentGroups.map((group) => {
-                  const isExpanded = expandedMatch === group.matchId;
-                  const timeSince = (() => {
-                    const diffMs = Date.now() - new Date(group.latestTriggerAt).getTime();
-                    const mins = Math.floor(diffMs / 60000);
-                    const hours = Math.floor(diffMs / 3600000);
-                    if (mins < 1) return 'Just now';
-                    if (mins < 60) return `${mins}m ago`;
-                    return `${hours}h ago`;
-                  })();
-
-                  return (
-                    <div key={group.matchId} className="rounded-lg bg-glass-light/50 overflow-hidden">
-                      <div
-                        onClick={() => setExpandedMatch(isExpanded ? null : group.matchId)}
-                        className="flex items-center gap-3 p-3 hover:bg-glass-light cursor-pointer transition-colors"
-                      >
-                        <Zap className="w-4 h-4 text-accent-cyan shrink-0" />
-                        <div className="flex-1 min-w-0">
-                          <p className="text-sm font-semibold text-white truncate">
-                            {group.homeTeam} vs {group.awayTeam}
-                            {group.scoreHome != null && (
-                              <span className="text-accent-green ml-2 font-bold">
-                                {group.scoreHome}-{group.scoreAway}
-                              </span>
-                            )}
-                          </p>
-                          <p className="text-xs text-text-muted">
-                            {group.triggers.length} filter{group.triggers.length > 1 ? 's' : ''} triggered
-                          </p>
-                        </div>
-                        <span className="text-xs text-text-muted shrink-0">{timeSince}</span>
-                        <ChevronDown className={`w-4 h-4 text-text-muted shrink-0 transition-transform ${isExpanded ? 'rotate-180' : ''}`} />
-                      </div>
-
-                      {isExpanded && (
-                        <div className="border-t border-glass-medium px-3 pb-3 space-y-2 pt-2">
-                          {group.triggers.map((t) => (
-                            <div
-                              key={t.id}
-                              onClick={() => router.push(`/dashboard/triggered/${t.id}`)}
-                              className="flex items-center gap-2 p-2 rounded-md bg-glass-dark/50 hover:bg-glass-dark cursor-pointer transition-colors text-xs"
-                            >
-                              <FilterIcon className="w-3 h-3 text-accent-cyan shrink-0" />
-                              <span className="text-accent-cyan font-semibold truncate flex-1">{t.filter_name}</span>
-                              <div className="flex items-center gap-2 shrink-0 text-text-muted">
-                                {t.match_time && (
-                                  <span className="bg-accent-green/20 text-accent-green px-1.5 py-0.5 rounded font-semibold">
-                                    {t.match_time}&apos;
-                                  </span>
-                                )}
-                                {t.score_home != null && (
-                                  <span className="text-text-secondary">{t.score_home}-{t.score_away}</span>
-                                )}
-                                <Clock className="w-3 h-3" />
-                                <span>{new Date(t.triggered_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {(yourLive.length ? yourLive.slice(0, 6) : hottest).map((m) => (
+                    <LiveCard key={m.id} m={m} filters={(hits.get(m.id) ?? []).map((h) => h.filter.name)} />
+                  ))}
+                </div>
               )}
-            </div>
-            {recentGroups.length > 0 && (
-              <button
-                onClick={() => router.push('/dashboard/history')}
-                className="mt-4 w-full btn-secondary text-sm"
-              >
-                View Full History
-              </button>
-            )}
+              {(yourLive.length > 0 || hottest.length > 0) && (
+                <p className="text-[11px] text-text-muted mt-3">
+                  % = chance of another goal in matches like this in your history ({confidenceEmoji(80)} 75%+, {confidenceEmoji(65)} 60–74%, {confidenceEmoji(40)} below). 🔥 = side more likely to score.
+                </p>
+              )}
+            </section>
+
+            <section className="glass-card">
+              <SectionTitle icon={Flame} title="Recent picks" href="/dashboard/live?view=picks" />
+              {picks === null ? (
+                <div className="space-y-2">{[0, 1, 2].map((i) => <div key={i} className="skeleton h-12 rounded-lg" />)}</div>
+              ) : recent.length === 0 ? (
+                <p className="text-sm text-text-muted text-center py-4">No picks in the last 7 days.</p>
+              ) : (
+                <ul className="divide-y divide-glass-light">
+                  {recent.map((g) => {
+                    const first = g[0];
+                    const last = g[g.length - 1];
+                    const o = pickOutcome(g.find((p) => pickOutcome(p) !== 'skip') ?? first);
+                    const names = [...new Set(g.map((p) => p.filter_name))];
+                    return (
+                      <li key={first.match_id} className="py-2.5 flex items-center gap-3">
+                        <span className={`grid place-items-center w-7 h-7 rounded-full text-sm shrink-0 ${o === 'win' ? 'bg-accent-green/15 text-accent-green' : o === 'loss' ? 'bg-accent-red/15 text-accent-red' : 'bg-glass-light text-text-muted'}`}>
+                          {o === 'win' ? '✓' : o === 'loss' ? '✗' : '…'}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm font-medium truncate">{first.home_team} – {first.away_team}</p>
+                          <p className="text-[11px] text-text-muted truncate">
+                            {first.match_time}&apos; at {first.score_home}-{first.score_away}
+                            {last.final_score_home !== null ? ` · FT ${last.final_score_home}-${last.final_score_away}` : ' · in play'}
+                            {' · '}{names[0]}{names.length > 1 ? ` +${names.length - 1}` : ''}
+                          </p>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </section>
           </div>
 
+          <div className="space-y-5 min-w-0">
+            <section className="glass-card">
+              <SectionTitle icon={CalendarClock} title="Starting soon" href="/dashboard/live?view=upcoming" linkLabel="All fixtures" />
+              {today === null ? (
+                <div className="space-y-2">{[0, 1, 2].map((i) => <div key={i} className="skeleton h-10 rounded-lg" />)}</div>
+              ) : soon.length === 0 ? (
+                <p className="text-sm text-text-muted text-center py-4">No more matches today.</p>
+              ) : (
+                <ul className="space-y-1.5">
+                  {soon.map((m) => (
+                    <li key={m.id} className="flex items-center gap-3 rounded-lg px-2 py-1.5 hover:bg-white/[0.04]">
+                      <span className="text-xs font-mono text-accent-cyan w-11 shrink-0">
+                        {new Date(m.kickoff).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}
+                      </span>
+                      <div className="min-w-0">
+                        <p className="text-sm truncate">{m.home} – {m.away}</p>
+                        <p className="text-[11px] text-text-muted truncate">{m.league}</p>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+
+            <section className="glass-card">
+              <SectionTitle icon={Trophy} title="Best filters this week" href="/dashboard/analytics" linkLabel="Analytics" />
+              {bestFilters.length === 0 ? (
+                <p className="text-sm text-text-muted text-center py-4">Needs at least 5 finished matches per filter.</p>
+              ) : (
+                <ul className="space-y-2.5">
+                  {bestFilters.map((f, i) => (
+                    <li key={f.name}>
+                      <div className="flex items-center justify-between text-sm mb-1">
+                        <span className="truncate pr-2">{['🥇', '🥈', '🥉'][i]} {f.name}</span>
+                        <span className="font-bold tabular-nums shrink-0">{f.rate}% <span className="text-text-muted font-normal text-xs">({f.n})</span></span>
+                      </div>
+                      <div className="h-1.5 rounded-full bg-glass-light overflow-hidden">
+                        <div className="h-full bg-gradient-to-r from-accent-cyan to-accent-green" style={{ width: `${f.rate}%` }} />
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <p className="text-[11px] text-text-muted mt-3">Judged by your rule: before 50&apos; needs 2 more goals, from 50&apos; on 1 more. Under-filters are not counted.</p>
+            </section>
+          </div>
         </div>
       </div>
-    </AuthWrapper>
+    </div>
   );
 }

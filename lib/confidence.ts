@@ -37,3 +37,25 @@ export function goalConfidence(minute: number | null, goals: number, leagueId: n
 }
 
 export const confidenceEmoji = (p: number) => (p >= 75 ? '🟢' : p >= 60 ? '🟡' : '🔴');
+
+/** Which side is more likely to score next: recent pressure first, then xG and shots on target. */
+export function likelyScorer(m: {
+  pressure: number | null;
+  stats: { home: { xg: number | null; sot: number | null }; away: { xg: number | null; sot: number | null } } | null;
+}): 'home' | 'away' | null {
+  const s = m.stats;
+  let lean = m.pressure ?? 0;
+  if (s) lean += 30 * ((s.home.xg ?? 0) - (s.away.xg ?? 0)) + 4 * ((s.home.sot ?? 0) - (s.away.sot ?? 0));
+  return lean >= 8 ? 'home' : lean <= -8 ? 'away' : null;
+}
+
+/** Your 👍 rule: a pick before 50' needs 2+ more goals, from 50' on 1+. Under-filters are not judged. */
+export function pickOutcome(p: {
+  filter_name: string; match_time: number; score_home: number; score_away: number;
+  final_score_home: number | null; final_score_away: number | null;
+}): 'win' | 'loss' | 'pending' | 'skip' {
+  if (/under/i.test(p.filter_name)) return 'skip';
+  if (p.final_score_home === null || p.final_score_away === null) return 'pending';
+  const after = p.final_score_home + p.final_score_away - (p.score_home + p.score_away);
+  return after >= (p.match_time < 50 ? 2 : 1) ? 'win' : 'loss';
+}

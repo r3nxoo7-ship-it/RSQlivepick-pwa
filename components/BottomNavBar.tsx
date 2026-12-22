@@ -15,7 +15,7 @@ export default function BottomNavBar() {
   const router = useRouter();
 
   return (
-    <nav className="fixed bottom-0 left-0 right-0 z-50 bg-dark/95 backdrop-blur-xl border-t border-accent-cyan/20 shadow-2xl flex justify-around items-center h-16 md:hidden">
+    <nav className="fixed bottom-0 left-0 right-0 z-50 bg-[#0b0f24] border-t border-accent-cyan/20 shadow-2xl flex justify-around items-stretch h-[calc(4rem+env(safe-area-inset-bottom))] pb-[env(safe-area-inset-bottom)] md:hidden">
       {navItems.map(({ label, icon: Icon, href }) => {
         const active = pathname === href || (href !== "/dashboard" && pathname.startsWith(href));
         return (

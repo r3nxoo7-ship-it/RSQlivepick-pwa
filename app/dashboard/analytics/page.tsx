@@ -588,7 +588,7 @@ export default function AnalyticsPage() {
           </div>
 
           {/* ===== TAB BAR ===== */}
-          <div className="flex gap-1 bg-glass-light/50 rounded-lg p-1">
+          <div className="flex gap-1 bg-white/[0.05] rounded-lg p-1">
             <button
               onClick={() => setActiveTab('overview')}
               className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-md text-xs font-semibold transition ${
@@ -634,7 +634,7 @@ export default function AnalyticsPage() {
                     {r === 'all' ? 'All time' : r === '7d' ? 'Last 7 days' : 'Last 30 days'}
                   </button>
                 ))}
-                <div className="flex gap-1 ml-auto bg-glass-light/50 rounded-lg p-0.5">
+                <div className="flex gap-1 ml-auto bg-white/[0.05] rounded-lg p-0.5">
                   <button
                     onClick={() => { setTriggeredViewMode('matches'); setTriggeredExpanded(null); }}
                     className={`flex items-center gap-1 px-2.5 py-1.5 rounded-md text-[11px] font-semibold transition ${
@@ -1164,7 +1164,7 @@ export default function AnalyticsPage() {
                         type="button"
                         key={filterStat.filterId}
                         onClick={() => router.push(`/dashboard/filters/${filterStat.filterId}`)}
-                        className="w-full px-4 py-3 flex items-center gap-3 hover:bg-glass-light/50 transition-colors text-left"
+                        className="w-full px-4 py-3 flex items-center gap-3 hover:bg-white/[0.06] transition-colors text-left"
                       >
                         <span className="text-lg font-bold text-accent-amber/70 w-6 text-center">
                           {index + 1}
