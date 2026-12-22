@@ -34,6 +34,7 @@ function pickSnapshot(m: MatchRow) {
     pred: m.prediction ? { h: m.prediction.pHome, d: m.prediction.pDraw, a: m.prediction.pAway } : null,
     xg: both('xg'), sot: both('sot'), shots: both('shots'), corners: both('corners'),
     da: both('finalThird'), box: both('shotsInBox'), poss: both('poss'), red: both('rc'),
+    mom: m.momentum ? m.momentum.slice(-20).map((v) => Math.round(v)) : null, // last 20 minutes of momentum
   };
 }
 

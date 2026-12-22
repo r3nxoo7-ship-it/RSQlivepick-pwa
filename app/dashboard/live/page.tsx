@@ -172,29 +172,40 @@ export default function LivePage() {
   };
 
   // ---- fixtures for upcoming / ended
-  const days = useMemo(() => (view === 'ended' ? dayChips(-1, 3) : dayChips(1, 7)), [view]);
+  const days = useMemo(() => (view === 'ended' ? dayChips(-1, 7) : dayChips(1, 7)), [view]);
+  // Typing a team name in Upcoming / Finished searches every day, not just the chosen one.
+  const searchAll = (view === 'upcoming' || view === 'ended') && query.trim().length >= 2;
   useEffect(() => {
     if (view !== 'upcoming' && view !== 'ended') return;
-    const day = days[Math.min(dayIndex, days.length - 1)];
-    if (fixtures[day.key]) return;
+    const wanted = searchAll ? days : [days[Math.min(dayIndex, days.length - 1)]];
+    const missing = wanted.filter((d) => !fixtures[d.key]);
+    if (!missing.length) return;
+    let cancelled = false;
     setFixturesLoading(true);
     setFixturesError(null);
-    fetchFixtures(day.date)
-      .then((rows) => setFixtures((old) => ({ ...old, [day.key]: rows })))
-      .catch((e) => setFixturesError(e.message))
-      .finally(() => setFixturesLoading(false));
-  }, [view, dayIndex, days, fixtures]);
+    Promise.allSettled(missing.map((d) => fetchFixtures(d.date).then((rows) => [d.key, rows] as const)))
+      .then((res) => {
+        if (cancelled) return;
+        const got = res.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
+        if (got.length) setFixtures((old) => ({ ...old, ...Object.fromEntries(got) }));
+        const failed = res.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+        if (failed && !got.length) setFixturesError(failed.reason?.message ?? 'Fixtures are not available right now.');
+      })
+      .finally(() => { if (!cancelled) setFixturesLoading(false); });
+    return () => { cancelled = true; };
+  }, [view, dayIndex, days, fixtures, searchAll]);
 
   // ---- list building
   const source: MatchRow[] = useMemo(() => {
     if (view === 'live') return matches;
     if (view === 'picks') return matches.filter((m) => hits.has(m.id));
-    const day = days[Math.min(dayIndex, days.length - 1)];
-    const rows = fixtures[day.key] ?? [];
+    const rows = searchAll
+      ? days.flatMap((d) => fixtures[d.key] ?? [])
+      : fixtures[days[Math.min(dayIndex, days.length - 1)].key] ?? [];
     return view === 'upcoming'
       ? rows.filter((m) => m.status === 'upcoming' || m.status === 'postponed')
       : rows.filter((m) => m.status === 'finished' || m.status === 'cancelled');
-  }, [view, matches, hits, fixtures, days, dayIndex]);
+  }, [view, matches, hits, fixtures, days, dayIndex, searchAll]);
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -224,6 +235,16 @@ export default function LivePage() {
     const rest = visible.filter((m) => !pins.has(m.id));
     const out: Group[] = [];
     if (pinned.length) out.push({ key: 'pins', title: '📌 Pinned', matches: pinned });
+    if (searchAll) {
+      // results from several days: group them by day so the date is clear
+      const byDay = new Map<string, MatchRow[]>();
+      for (const m of [...rest].sort((a, b) => (view === 'ended' ? b.kickoff.localeCompare(a.kickoff) : a.kickoff.localeCompare(b.kickoff)))) {
+        const k = new Date(m.kickoff).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'short' });
+        byDay.set(k, [...(byDay.get(k) ?? []), m]);
+      }
+      byDay.forEach((list, k) => out.push({ key: k, title: k, matches: list }));
+      return out;
+    }
     if (!grouped || sort !== 'league') {
       if (rest.length) out.push({ key: 'all', title: pinned.length ? 'All matches' : '', matches: rest });
       return out;
@@ -235,7 +256,7 @@ export default function LivePage() {
     }
     map.forEach((list, k) => out.push({ key: k, title: k, matches: list }));
     return out;
-  }, [visible, grouped, sort, pins]);
+  }, [visible, grouped, sort, pins, searchAll, view]);
 
   const togglePin = useCallback((id: number) => {
     setPinList((old) => (old.includes(id) ? old.filter((x) => x !== id) : [...old, id].slice(-30)));
@@ -292,10 +313,10 @@ export default function LivePage() {
         {/* tabs */}
         <div className="flex gap-1 overflow-x-auto no-scrollbar">
           {([
+            ['picks', `Picks (${hits.size})`],
             ['live', `Live (${liveCount})`],
             ['upcoming', 'Upcoming'],
             ['ended', 'Finished'],
-            ['picks', `Picks (${hits.size})`],
           ] as [View, string][]).map(([id, label]) => (
             <button
               key={id}
@@ -369,6 +390,9 @@ export default function LivePage() {
           )}
 
           {(view === 'upcoming' || view === 'ended') && (
+            searchAll ? (
+              <p className="text-xs text-text-muted px-1">Searching all {days.length} days {view === 'ended' ? 'back' : 'ahead'} for “{query.trim()}”</p>
+            ) : (
             <div className="flex gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
               {days.map((d, i) => (
                 <button key={d.key} onClick={() => setDayIndex(i)} className={`chip ${dayIndex === i ? 'chip-on' : ''}`}>
@@ -376,6 +400,7 @@ export default function LivePage() {
                 </button>
               ))}
             </div>
+            )
           )}
         </div>
 
@@ -412,7 +437,7 @@ export default function LivePage() {
                 ? <>You have no filters yet. <Link href="/dashboard/filters/new" className="text-accent-cyan underline">Create one</Link> or start from a template.</>
                 : 'No live match fits your filters right now.'
             )}
-            {(view === 'upcoming' || view === 'ended') && 'No matches on this day.'}
+            {(view === 'upcoming' || view === 'ended') && (searchAll ? `No match for “${query.trim()}” in these ${days.length} days.` : 'No matches on this day.')}
           </div>
         )}
 

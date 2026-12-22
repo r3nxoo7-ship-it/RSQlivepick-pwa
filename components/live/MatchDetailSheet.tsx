@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { X, RefreshCw } from 'lucide-react';
 import type { MatchDetail, MatchRow, SideStats } from '@/lib/match-types';
 import type { EvalResult } from '@/lib/filters/engine';
-import { MomentumChart, type MomentumMarker } from './Momentum';
+import { MomentumChart, XgChart, type MomentumMarker } from './Momentum';
 import { minuteLabel } from './MatchList';
 
 const ROWS: { label: string; get: (s: SideStats) => number | null; fmt?: (n: number) => string }[] = [
@@ -152,7 +152,7 @@ export default function MatchDetailSheet({
           </div>
         </header>
 
-        <nav className="flex gap-1 px-2 pt-2 overflow-x-auto no-scrollbar border-b border-glass-light">
+        <nav className="shrink-0 flex gap-1 px-2 pt-2 overflow-x-auto no-scrollbar border-b border-glass-light">
           {tabs.map((t) => (
             <button
               key={t.id}
@@ -184,12 +184,15 @@ export default function MatchDetailSheet({
 
           {tab === 'momentum' && (
             <div className="space-y-6">
-              <MomentumChart values={detail?.match.momentum ?? match.momentum} home={m.home} away={m.away} markers={markers} pressure={match.pressure ?? detail?.match.pressure} />
+              <MomentumChart values={detail?.match.momentum ?? match.momentum} home={m.home} away={m.away} markers={markers} pressure={match.pressure ?? detail?.match.pressure} finished={m.status === 'finished'} />
               {detail && detail.xgTimeline.length > 0 && (
-                <div>
-                  <p className="text-xs text-text-muted mb-2">Cumulative xG <span className="text-accent-cyan">home</span> / <span className="text-accent-amber">away</span></p>
-                  <XgLine points={detail.xgTimeline} />
-                </div>
+                <XgChart
+                  points={detail.xgTimeline}
+                  home={m.home}
+                  away={m.away}
+                  score={m.score}
+                  goals={markers.filter((k) => k.kind === 'goal')}
+                />
               )}
             </div>
           )}
@@ -284,16 +287,3 @@ export default function MatchDetailSheet({
   );
 }
 
-function XgLine({ points }: { points: { m: number; home: number; away: number }[] }) {
-  const w = 600, h = 120;
-  const maxM = Math.max(90, ...points.map((p) => p.m));
-  const maxX = Math.max(1, ...points.map((p) => Math.max(p.home, p.away)));
-  const path = (key: 'home' | 'away') =>
-    `M0,${h} ` + points.map((p) => `L${(p.m / maxM) * w},${h - (p[key] / maxX) * (h - 6)}`).join(' ');
-  return (
-    <svg viewBox={`0 0 ${w} ${h}`} className="w-full h-28" preserveAspectRatio="none">
-      <path d={path('home')} fill="none" className="stroke-accent-cyan" strokeWidth="2.5" />
-      <path d={path('away')} fill="none" className="stroke-accent-amber" strokeWidth="2.5" />
-    </svg>
-  );
-}
