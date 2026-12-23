@@ -278,7 +278,19 @@ function formLine(name: string, f: TeamForm | null | undefined) {
   return `<b>${escapeHtml(name)}</b>  ${formLetters(f).join('')}\n   BTTS ${pct(f.btts)} · O2.5 ${pct(f.o25)} · O1.5 ${pct(f.o15)} · scored ${pct(f.scored)} · goals ${f.gf}-${f.ga}`;
 }
 
-function prematchText(m: MatchRow, filterName: string, origin: string) {
+/** Lowest odds worth taking: break-even (1 / win rate) plus a 7% margin (67% → 1.60).
+ *  Uses the filter's own judged win rate once it has 20+ picks. */
+const MARGIN = 1.07;
+type FilterRecord = { success_rate?: number | null; trigger_count?: number | null };
+function minOddsLine(f: FilterRecord) {
+  const pct = Number(f.success_rate);
+  if (!Number.isFinite(pct) || pct <= 0 || pct >= 95 || (f.trigger_count ?? 0) < 20) return null;
+  const fair = 100 / pct;
+  const min = Math.ceil(fair * MARGIN * 20) / 20;
+  return `💰 Bet only at <b>${min.toFixed(2)}+</b> odds · this filter wins ${Math.round(pct)}% (break-even ${fair.toFixed(2)})`;
+}
+
+function prematchText(m: MatchRow, filterName: string, origin: string, rec: FilterRecord = {}) {
   const ko = new Date(m.kickoff);
   const mins = Math.max(0, Math.round((ko.getTime() - Date.now()) / 60_000));
   const inTxt = mins >= 60 ? `${Math.floor(mins / 60)} h${mins % 60 ? ` ${mins % 60} min` : ''}` : `${mins} min`;
@@ -300,12 +312,13 @@ function prematchText(m: MatchRow, filterName: string, origin: string) {
     formLine(m.away, m.form?.away),
     odds ? `\n💰 ${odds}` : null,
     model ? `🤖 Model: ${model}` : null,
+    minOddsLine(rec),
     '',
     `<a href="${origin}/dashboard/live?view=upcoming&match=${m.id}">Open in the app →</a>`,
   ].filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n');
 }
 
-function alertText(m: MatchRow, filterName: string, origin: string, agreement?: string) {
+function alertText(m: MatchRow, filterName: string, origin: string, agreement?: string, rec: FilterRecord = {}) {
   const score = m.score ? `${m.score[0]}-${m.score[1]}` : '-';
   const s = m.stats;
   const side = likelyScorer(m);
@@ -330,6 +343,7 @@ function alertText(m: MatchRow, filterName: string, origin: string, agreement?: 
     stats,
     '',
     confidence,
+    minOddsLine(rec),
     `<a href="${origin}/dashboard/live?match=${m.id}">Open match in the app →</a>`,
   ]
     .filter((l) => l !== null && l !== undefined)
@@ -366,7 +380,7 @@ export async function GET(request: NextRequest) {
   // Querying filters on every run also keeps the free Supabase project from pausing.
   const { data: filters, error: filterError } = await db
     .from('filters')
-    .select('id,user_id,name,conditions,is_active,notification_enabled,telegram_enabled,trigger_count')
+    .select('id,user_id,name,conditions,is_active,notification_enabled,telegram_enabled,trigger_count,success_rate')
     .eq('is_active', true);
   if (filterError) return NextResponse.json({ error: filterError.message }, { status: 500 });
 
@@ -449,7 +463,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({
       ok: true, dry: true, live: live.length, filters: filters.length, picks: fresh.length,
       wouldSend: fresh.map((h) => ({ filter: h.f.name, match: `${h.m.home} - ${h.m.away}`, minute: h.pre ? `kick-off ${h.m.kickoff}` : h.m.minute, reasons: h.reasons })),
-      ...(request.nextUrl.searchParams.get('text') === '1' ? { text: fresh.map((h) => (h.pre ? prematchText(h.m, h.f.name, APP_ORIGIN) : alertText(h.m, h.f.name, APP_ORIGIN))) } : {}),
+      ...(request.nextUrl.searchParams.get('text') === '1' ? { text: fresh.map((h) => (h.pre ? prematchText(h.m, h.f.name, APP_ORIGIN, h.f) : alertText(h.m, h.f.name, APP_ORIGIN, undefined, h.f))) } : {}),
     });
   }
 
@@ -474,8 +488,8 @@ export async function GET(request: NextRequest) {
       const k = next++;
       const chat = wants[k];
       if (chat) delivered[k] = await sendTelegram(chat, fresh[k].pre
-        ? prematchText(fresh[k].m, fresh[k].f.name, APP_ORIGIN)
-        : alertText(fresh[k].m, fresh[k].f.name, APP_ORIGIN, fresh[k].reasons.find((r) => r.includes('filters agree'))));
+        ? prematchText(fresh[k].m, fresh[k].f.name, APP_ORIGIN, fresh[k].f)
+        : alertText(fresh[k].m, fresh[k].f.name, APP_ORIGIN, fresh[k].reasons.find((r) => r.includes('filters agree')), fresh[k].f));
     }
   }));
   const sent = delivered.filter(Boolean).length;

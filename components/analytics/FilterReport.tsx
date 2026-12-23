@@ -96,6 +96,11 @@ export default function FilterReport({ userId, initialQuery = '' }: { userId: st
                   <div className="text-right shrink-0">
                     <div className={`text-lg font-bold tabular-nums ${rateColor(rate)}`}>{rate === null ? '–' : `${rate}%`}</div>
                     <div className="text-[10px] text-text-muted">{r.wins + r.losses ? `${r.wins}/${r.wins + r.losses}` : r.picks ? 'waiting' : 'no picks yet'}</div>
+                    {rate !== null && rate > 0 && rate < 95 && r.wins + r.losses >= 20 && (
+                      <div className="text-[10px] text-accent-amber tabular-nums" title="Lowest odds worth taking: break-even (1 ÷ win rate) plus a 7% margin">
+                        odds {(Math.ceil((100 / rate) * 1.07 * 20) / 20).toFixed(2)}+
+                      </div>
+                    )}
                   </div>
                   <ChevronDown className={`w-4 h-4 text-text-muted transition-transform shrink-0 ${open === r.id ? 'rotate-180' : ''}`} />
                 </div>
