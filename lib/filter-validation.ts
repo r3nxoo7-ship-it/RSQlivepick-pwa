@@ -350,7 +350,15 @@ export function areConditionsComplete(conditions: FilterConditions | any): boole
     (conditions as any).pre_match_odds !== undefined &&
     Object.keys((conditions as any).pre_match_odds).length > 0;
 
-  return hasBasicValues || hasExtendedValues || hasPreMatchOdds;
+  if (hasBasicValues || hasExtendedValues || hasPreMatchOdds) return true;
+
+  // Anything else the engine understands (team form, xG, big chances, model predictions,
+  // filter agreement...) counts as soon as it holds a value. "outcome" (how picks are judged),
+  // "leagues" and "prematch" (alert timing) don't describe the match, so they don't count alone.
+  const hasValue = (v: unknown): boolean =>
+    v !== null && v !== undefined && v !== '' &&
+    (typeof v !== 'object' || (Array.isArray(v) ? v.length > 0 : Object.values(v as object).some(hasValue)));
+  return Object.entries(conditions).some(([k, v]) => !['outcome', 'leagues', 'prematch'].includes(k) && hasValue(v));
 }
 
 /**

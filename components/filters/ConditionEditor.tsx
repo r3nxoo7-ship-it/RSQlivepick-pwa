@@ -7,6 +7,7 @@ import {
   type Conditions, type Range, type StatKey,
 } from '@/lib/filters/normalize';
 import { FORM_FIELDS, type FormKey } from '@/lib/form';
+import { loadFilters } from '@/lib/rules-cache';
 
 // Edits a canonical conditions object (see lib/filters/normalize.ts).
 
@@ -254,13 +255,23 @@ export default function ConditionEditor({ value, onChange }: { value: Conditions
           <div className="w-24">
             <NumInput
               value={c.consensus?.min}
-              onChange={(v) => { const next = structuredClone(c); if (v && v >= 2) next.consensus = { min: Math.round(v) }; else delete next.consensus; onChange(next); }}
-              placeholder="e.g. 6"
+              onChange={(v) => {
+                const next = structuredClone(c);
+                if (v && v >= 2) next.consensus = { ...(c.consensus?.filters?.length ? { filters: c.consensus.filters } : {}), min: Math.round(v) };
+                else delete next.consensus;
+                onChange(next);
+              }}
+              placeholder="e.g. 3"
               label="Minimum number of agreeing filters"
             />
           </div>
-          <p className="text-xs text-text-muted">In your history, 6+ agreeing filters between 50&apos; and 74&apos; got another goal 83% of the time.</p>
+          <p className="text-xs text-text-muted">Agreement within 10 minutes. Best in your history: 3 of your 6 strongest filters agreeing (50&apos;–74&apos;) got another goal 76% of the time.</p>
         </div>
+        {c.consensus && <AgreementPicker value={c.consensus.filters ?? []} onChange={(filters) => {
+          const next = structuredClone(c);
+          next.consensus = { min: c.consensus!.min, ...(filters.length ? { filters } : {}) };
+          onChange(next);
+        }} />}
       </Section>
 
       <Section title="Leagues" hint="Fire only in chosen leagues, or never in some" count={(c.leagues?.include?.length ?? 0) + (c.leagues?.exclude?.length ?? 0)}>
@@ -389,6 +400,41 @@ export default function ConditionEditor({ value, onChange }: { value: Conditions
           ))}
         </div>
       </Section>
+    </div>
+  );
+}
+
+/** Which of your filters count towards "Filter agreement". None ticked = all of them. */
+function AgreementPicker({ value, onChange }: { value: string[]; onChange: (ids: string[]) => void }) {
+  const [filters, setFilters] = useState<{ id: string; name: string; on: boolean }[]>([]);
+  useEffect(() => {
+    let alive = true;
+    loadFilters().then((list) => {
+      if (!alive) return;
+      setFilters(list
+        .filter((f) => !(f.conditions as any)?.consensus && !(f.conditions as any)?.prematch)
+        .map((f) => ({ id: String(f.id), name: f.name, on: f.is_active !== false }))
+        .sort((a, b) => Number(b.on) - Number(a.on) || a.name.localeCompare(b.name)));
+    });
+    return () => { alive = false; };
+  }, []);
+  const chosen = new Set(value);
+  const toggle = (id: string) => onChange(chosen.has(id) ? value.filter((x) => x !== id) : [...value, id]);
+  return (
+    <div className="mt-3 space-y-2">
+      <p className="text-xs text-text-muted">
+        {value.length ? `Counting only ${value.length} chosen filter${value.length === 1 ? '' : 's'}.` : 'Counting all your filters. Tick some to count only those.'}
+        {value.length > 0 && <button type="button" onClick={() => onChange([])} className="ml-2 text-accent-cyan hover:underline">Clear</button>}
+      </p>
+      <div className="flex flex-wrap gap-1.5 max-h-48 overflow-y-auto">
+        {filters.map((f) => (
+          <button key={f.id} type="button" onClick={() => toggle(f.id)}
+            className={`chip text-xs ${chosen.has(f.id) ? 'chip-on' : ''} ${f.on ? '' : 'opacity-50'}`}
+            title={f.on ? f.name : `${f.name} (off: it can't agree while switched off)`}>
+            {f.name}
+          </button>
+        ))}
+      </div>
     </div>
   );
 }

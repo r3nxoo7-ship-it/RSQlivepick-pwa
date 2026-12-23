@@ -182,7 +182,7 @@ function timeWindow(c: any): Range & { label: string } {
 }
 
 /** Extra facts only the caller knows. `agree` = how many of the user's other filters fire on this match now. */
-export interface EvalContext { agree?: number }
+export interface EvalContext { agree?: number; agreeIds?: Set<string> }
 
 export function evaluateConditions(match: MatchRow, conditions: Record<string, any> | null, ctx: EvalContext = {}): EvalResult {
   const matched: string[] = [];
@@ -283,8 +283,12 @@ export function evaluateConditions(match: MatchRow, conditions: Record<string, a
     if (key === 'consensus') {
       const min = Number(raw?.min ?? raw);
       if (!Number.isFinite(min) || min < 1) continue;
-      if (ctx.agree === undefined) { failed.push('Filter agreement: counted when all filters are checked'); continue; }
-      check(ctx.agree >= min, `${ctx.agree} of your filters agree (needs ${min}+)`);
+      if (ctx.agree === undefined && !ctx.agreeIds) { failed.push('Filter agreement: counted when all filters are checked'); continue; }
+      // Optional list of chosen filters (ids): only those count.
+      const only: string[] = Array.isArray(raw?.filters) ? raw.filters : [];
+      const ids = ctx.agreeIds;
+      const n = only.length && ids ? only.filter((id) => ids.has(id)).length : ids ? ids.size : ctx.agree ?? 0;
+      check(n >= min, only.length ? `${n} of ${only.length} chosen filters agree (needs ${min}+)` : `${n} of your filters agree (needs ${min}+)`);
       continue;
     }
 
@@ -428,9 +432,9 @@ export function scanMatches<F extends FilterLike>(matches: MatchRow[], filters: 
       const result = evaluateFilter(m, f);
       if (result.ok) list.push({ filter: f, result });
     }
-    const agree = list.length;
+    const agreeIds = new Set(list.map((x) => String(x.filter.id)));
     for (const f of consensus) {
-      const result = evaluateFilter(m, f, { agree });
+      const result = evaluateFilter(m, f, { agree: agreeIds.size, agreeIds });
       if (result.ok) list.push({ filter: f, result });
     }
     if (list.length) hits.set(m.id, list);

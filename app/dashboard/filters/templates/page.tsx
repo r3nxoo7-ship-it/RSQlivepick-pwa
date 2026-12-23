@@ -31,7 +31,7 @@ export default function TemplatesPage() {
       trigger_count: 0,
     });
     setBusy(null);
-    if (error || !data) return alert('Could not add the template.');
+    if (error || !data) return alert(`Could not add the template${error ? `: ${error}` : '.'}`);
     router.push(`/dashboard/filters/${data.id}`);
   };
 

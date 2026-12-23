@@ -433,8 +433,8 @@ export async function GET(request: NextRequest) {
     }
     for (const m of live) {
       for (const f of consensusFilters) {
-        const agree = agreeing.get(`${f.user_id}|${m.id}`)?.size ?? 0;
-        const r = evaluateFilter(m, f, { agree });
+        const agreeIds = agreeing.get(`${f.user_id}|${m.id}`) ?? new Set<string>();
+        const r = evaluateFilter(m, f, { agree: agreeIds.size, agreeIds });
         if (r.ok) hits.push({ m, f, reasons: r.matched });
       }
     }
