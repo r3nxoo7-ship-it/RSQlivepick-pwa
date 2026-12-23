@@ -258,7 +258,7 @@ export function evaluateConditions(match: MatchRow, conditions: Record<string, a
       continue;
     }
 
-    if (key === 'outcome') continue; // how picks are judged afterwards; not a live condition
+    if (key === 'outcome' || key === 'value_check') continue; // how picks are judged / alerts are sent; not a live condition
     if (key === 'prematch') continue; // when to alert before kick-off; handled by the scanner
 
     if (key === 'form') {

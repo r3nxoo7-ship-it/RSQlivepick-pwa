@@ -524,3 +524,13 @@ export async function getTeamForm(teamId: number): Promise<TeamForm | null> {
 export function extrasFor(id: number) {
   return { odds: state.odds.get(id)?.value ?? null, prediction: state.predictions.get(id)?.value ?? null };
 }
+
+/** In-play consensus odds for one match (the provider refreshes them about every minute). */
+export async function getLiveOdds(id: number): Promise<{ market: string; outcome: string; line: number | null; odds: number }[]> {
+  return cached(`lodds:${id}`, 50_000, async () => {
+    const data = await bsd<Json>(`/odds/?event_id=${id}&is_live=true&limit=200`);
+    return ((data.results ?? []) as Json[])
+      .map((x) => ({ market: String(x.market), outcome: String(x.outcome).toLowerCase(), line: x.line == null ? null : Number(x.line), odds: Number(x.decimal_odds) }))
+      .filter((x) => Number.isFinite(x.odds) && x.odds > 1);
+  });
+}

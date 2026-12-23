@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
-import { extrasFor, getEventResult, getFixtures, getLiveSnapshot, getSubstitutions, getTeamForm, loadExtras } from '@/lib/server/bsd';
+import { extrasFor, getEventResult, getFixtures, getLiveOdds, getLiveSnapshot, getSubstitutions, getTeamForm, loadExtras } from '@/lib/server/bsd';
+import { betFor, minOddsFor, priceOf } from '@/lib/value-bet';
+import { normalizeJudge } from '@/lib/judge';
 import { confidenceEmoji, goalConfidence, judgeRuleOf, likelyScorer, pickOutcome } from '@/lib/confidence';
 import { evaluateFilter, isConsensusFilter, isPrematchFilter, onlyNeedsData, type FilterLike, type Need } from '@/lib/filters/engine';
 import { formLetters, type TeamForm } from '@/lib/form';
@@ -280,14 +282,40 @@ function formLine(name: string, f: TeamForm | null | undefined) {
 
 /** Lowest odds worth taking: break-even (1 / win rate) plus a 7% margin (67% → 1.60).
  *  Uses the filter's own judged win rate once it has 20+ picks. */
-const MARGIN = 1.07;
 type FilterRecord = { success_rate?: number | null; trigger_count?: number | null };
 function minOddsLine(f: FilterRecord) {
-  const pct = Number(f.success_rate);
-  if (!Number.isFinite(pct) || pct <= 0 || pct >= 95 || (f.trigger_count ?? 0) < 20) return null;
-  const fair = 100 / pct;
-  const min = Math.ceil(fair * MARGIN * 20) / 20;
-  return `💰 Bet only at <b>${min.toFixed(2)}+</b> odds · this filter wins ${Math.round(pct)}% (break-even ${fair.toFixed(2)})`;
+  const min = minOddsFor(f.success_rate, f.trigger_count);
+  if (min === null) return null;
+  return `💰 Bet only at <b>${min.toFixed(2)}+</b> odds · this filter wins ${Math.round(Number(f.success_rate))}% (break-even ${(100 / Number(f.success_rate)).toFixed(2)})`;
+}
+
+/** The bet an alert stands for, its live price and the filter's minimum. */
+interface ValueInfo { bet: string | null; price: number | null; min: number | null; rate: number | null }
+function valueLine(v: ValueInfo | undefined, rec: FilterRecord) {
+  if (!v || (v.price === null && v.min === null)) return minOddsLine(rec);
+  const wins = v.rate !== null && v.min !== null ? ` · filter wins ${Math.round(v.rate)}%` : '';
+  if (v.price !== null && v.bet) {
+    if (v.min === null) return `💰 ${v.bet} now <b>${v.price.toFixed(2)}</b>`;
+    return v.price >= v.min
+      ? `💰 ${v.bet} now <b>${v.price.toFixed(2)}</b> ✅ worth it at ${v.min.toFixed(2)}+${wins}`
+      : `⚠️ ${v.bet} now <b>${v.price.toFixed(2)}</b> · below ${v.min.toFixed(2)}, skip${wins}`;
+  }
+  return `💰 Bet${v.bet ? ` ${v.bet}` : ''} only at <b>${v.min!.toFixed(2)}+</b>${wins}`;
+}
+
+/** Live prices for the alerts of this run: one odds request per match that fired (at most 15). */
+async function valuesFor(hits: { m: MatchRow; f: { name: string; conditions: any; success_rate?: number | null; trigger_count?: number | null }; pre?: boolean }[]) {
+  const ids = [...new Set(hits.filter((h) => !h.pre).map((h) => h.m.id))].slice(0, 15);
+  const odds = new Map<number, Awaited<ReturnType<typeof getLiveOdds>>>();
+  await Promise.allSettled(ids.map(async (id) => { odds.set(id, await getLiveOdds(id)); }));
+  return hits.map((h): ValueInfo => {
+    const min = minOddsFor(h.f.success_rate, h.f.trigger_count);
+    const rate = h.f.success_rate == null ? null : Number(h.f.success_rate);
+    if (h.pre) return { bet: null, price: null, min, rate };
+    const bet = betFor(normalizeJudge(h.f.conditions?.outcome), h.f.name, h.m.minute, h.m.score ?? [0, 0]);
+    const lines = odds.get(h.m.id);
+    return { bet: bet?.label ?? null, price: bet && lines ? priceOf(bet, lines) : null, min, rate };
+  });
 }
 
 function prematchText(m: MatchRow, filterName: string, origin: string, rec: FilterRecord = {}) {
@@ -318,7 +346,7 @@ function prematchText(m: MatchRow, filterName: string, origin: string, rec: Filt
   ].filter((l) => l !== null).join('\n').replace(/\n{3,}/g, '\n\n');
 }
 
-function alertText(m: MatchRow, filterName: string, origin: string, agreement?: string, rec: FilterRecord = {}) {
+function alertText(m: MatchRow, filterName: string, origin: string, agreement?: string, rec: FilterRecord = {}, value?: ValueInfo) {
   const score = m.score ? `${m.score[0]}-${m.score[1]}` : '-';
   const s = m.stats;
   const side = likelyScorer(m);
@@ -343,7 +371,7 @@ function alertText(m: MatchRow, filterName: string, origin: string, agreement?: 
     stats,
     '',
     confidence,
-    minOddsLine(rec),
+    valueLine(value, rec),
     `<a href="${origin}/dashboard/live?match=${m.id}">Open match in the app →</a>`,
   ]
     .filter((l) => l !== null && l !== undefined)
@@ -369,7 +397,11 @@ async function sendTelegram(chatId: string, text: string) {
   }
 }
 
+const prematchState = ((globalThis as any).__rsqPrematch ??= { block: -1 }) as { block: number };
+
 export async function GET(request: NextRequest) {
+  const cpuStart = process.cpuUsage();
+  const cpuMs = () => { const u = process.cpuUsage(cpuStart); return Math.round((u.user + u.system) / 1000); };
   if (!authorized(request)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -392,11 +424,15 @@ export async function GET(request: NextRequest) {
   // Pre-match filters: once every 10 minutes (the cron runs every 2), or on demand with ?prematch=1.
   const prematchFilters = (filters ?? []).filter(isPrematchFilter);
   const forcePre = request.nextUrl.searchParams.get('prematch') === '1';
-  const preHits = prematchFilters.length && (forcePre || new Date().getUTCMinutes() % 10 < 2)
+  // Works with a 1- or 2-minute cron: the first run in each 10-minute block does it (a warm instance remembers).
+  const block = Math.floor(Date.now() / 600_000);
+  const preDue = new Date().getUTCMinutes() % 10 < 2 && prematchState.block !== block;
+  if (preDue && !dry) prematchState.block = block;
+  const preHits = prematchFilters.length && (forcePre || preDue)
     ? await prematchScan(prematchFilters, forcePre && dry)
     : [];
   if (!filters?.length || (!live.length && !preHits.length)) {
-    return NextResponse.json({ ok: true, live: snapshot.matches.length, filters: filters?.length ?? 0, picks: 0, settled });
+    return NextResponse.json({ ok: true, live: snapshot.matches.length, filters: filters?.length ?? 0, picks: 0, settled, cpuMs: cpuMs() });
   }
 
   const hits: { m: MatchRow; f: (typeof filters)[number]; reasons: string[]; pre?: boolean }[] = [...preHits];
@@ -453,12 +489,12 @@ export async function GET(request: NextRequest) {
       }
     }
   }
-  if (!hits.length) return NextResponse.json({ ok: true, live: live.length, filters: filters.length, picks: 0, settled });
+  if (!hits.length) return NextResponse.json({ ok: true, live: live.length, filters: filters.length, picks: 0, settled, cpuMs: cpuMs() });
 
   // Skip picks already recorded (one alert per user + filter + match).
   const seen = new Set((existing ?? []).map((e: any) => `${e.user_id}|${e.filter_id}|${e.match_id}`));
   const fresh = hits.filter((h) => !seen.has(`${h.f.user_id}|${h.f.id}|${h.m.id}`)).slice(0, MAX_SENDS_PER_RUN);
-  if (!fresh.length) return NextResponse.json({ ok: true, live: live.length, filters: filters.length, picks: 0, settled });
+  if (!fresh.length) return NextResponse.json({ ok: true, live: live.length, filters: filters.length, picks: 0, settled, cpuMs: cpuMs() });
   if (dry) {
     return NextResponse.json({
       ok: true, dry: true, live: live.length, filters: filters.length, picks: fresh.length,
@@ -478,9 +514,16 @@ export async function GET(request: NextRequest) {
   // so a run with many picks still finishes in a few seconds.
   const now = new Date().toISOString();
   const delivered: boolean[] = new Array(fresh.length).fill(false);
-  const wants = fresh.map((h) => {
+  // Live price of each alert's bet. Filters with "value check" on stay quiet on Telegram when the
+  // price is below their minimum; the pick is still saved so the statistics stay complete.
+  const values = await valuesFor(fresh);
+  const tooLow = (k: number) => {
+    const v = values[k];
+    return !!fresh[k].f.conditions?.value_check && v.price !== null && v.min !== null && v.price < v.min;
+  };
+  const wants = fresh.map((h, k) => {
     const profile = profileById.get(h.f.user_id);
-    return h.f.telegram_enabled && profile?.telegram_chat_id && profile.telegram_enabled !== false ? String(profile.telegram_chat_id) : null;
+    return h.f.telegram_enabled && profile?.telegram_chat_id && profile.telegram_enabled !== false && !tooLow(k) ? String(profile.telegram_chat_id) : null;
   });
   let next = 0;
   await Promise.all(Array.from({ length: 6 }, async () => {
@@ -489,7 +532,7 @@ export async function GET(request: NextRequest) {
       const chat = wants[k];
       if (chat) delivered[k] = await sendTelegram(chat, fresh[k].pre
         ? prematchText(fresh[k].m, fresh[k].f.name, APP_ORIGIN, fresh[k].f)
-        : alertText(fresh[k].m, fresh[k].f.name, APP_ORIGIN, fresh[k].reasons.find((r) => r.includes('filters agree')), fresh[k].f));
+        : alertText(fresh[k].m, fresh[k].f.name, APP_ORIGIN, fresh[k].reasons.find((r) => r.includes('filters agree')), fresh[k].f, values[k]));
     }
   }));
   const sent = delivered.filter(Boolean).length;
@@ -502,7 +545,7 @@ export async function GET(request: NextRequest) {
     for (const h of fresh) if (!h.m.odds) h.m = { ...h.m, odds: snap.matches.find((x) => x.id === h.m.id)?.odds ?? extrasFor(h.m.id).odds };
   }
 
-  const picks = fresh.map((h) => ({
+  const picks = fresh.map((h, k) => ({
     user_id: h.f.user_id,
     match_id: String(h.m.id),
     filter_id: h.f.id,
@@ -515,7 +558,8 @@ export async function GET(request: NextRequest) {
     score_home: h.m.score?.[0] ?? 0,
     score_away: h.m.score?.[1] ?? 0,
     match_status: 'LIVE',
-    snapshot: pickSnapshot(h.m),
+    // the bet, its live price and the minimum at alert time: lets Analytics show real profit later
+    snapshot: { ...pickSnapshot(h.m), bet: values[k].bet ? { label: values[k].bet, price: values[k].price, min: values[k].min } : null },
   }));
   const counts = new Map<string, { f: (typeof filters)[number]; n: number }>();
   fresh.forEach((h) => {
@@ -558,7 +602,7 @@ export async function GET(request: NextRequest) {
   const pickError = pickSave.status === 'rejected' ? String(pickSave.reason) : pickSave.value?.error?.message;
   if (pickError) console.error('[scan] picks not saved:', pickError);
 
-  return NextResponse.json({ ok: !pickError, live: live.length, filters: filters.length, picks: fresh.length, telegram: sent, settled, ...(pickError ? { error: pickError } : {}) });
+  return NextResponse.json({ ok: !pickError, live: live.length, filters: filters.length, picks: fresh.length, telegram: sent, belowMinOdds: fresh.filter((_, k) => tooLow(k)).length, settled, cpuMs: cpuMs(), ...(pickError ? { error: pickError } : {}) });
 }
 
 export const POST = GET;

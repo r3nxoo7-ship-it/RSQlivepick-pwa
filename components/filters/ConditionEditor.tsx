@@ -247,6 +247,14 @@ export default function ConditionEditor({ value, onChange }: { value: Conditions
             Judge on the half-time score (for 1st-half filters)
           </label>
           <p className="text-xs text-text-muted">Examples: Draw filter → Draw. Over 2.5 → total at least 3. Asian -1 → more at most 1. BTTS → Both teams score.</p>
+          <label className="flex items-start gap-2 text-sm text-text-secondary pt-1">
+            <input type="checkbox" className="mt-1" checked={c.value_check === true}
+              onChange={(e) => { const next = structuredClone(c); if (e.target.checked) next.value_check = true; else delete next.value_check; onChange(next); }} />
+            <span>
+              Only send Telegram when the live odds are worth it
+              <span className="block text-xs text-text-muted">Uses this filter&apos;s win rate: 67% needs odds of 1.60+. The pick is still saved either way.</span>
+            </span>
+          </label>
         </div>
       </Section>
 
