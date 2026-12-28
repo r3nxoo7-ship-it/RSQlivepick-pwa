@@ -235,6 +235,10 @@ export default function ConditionEditor({ value, onChange }: { value: Conditions
             ))}
             <button type="button" onClick={() => setOutcome({ btts: c.outcome?.btts ? undefined : true })}
               className={`chip ${c.outcome?.btts ? 'chip-on' : ''}`}>Both teams score</button>
+            {([['win', 'Leader wins'], ['not_lose', "Leader doesn't lose"]] as const).map(([v, label]) => (
+              <button key={v} type="button" onClick={() => setOutcome({ leader: c.outcome?.leader === v ? undefined : v })}
+                className={`chip ${c.outcome?.leader === v ? 'chip-on' : ''}`}>{label}</button>
+            ))}
           </div>
           <div className="grid grid-cols-2 gap-2 max-w-xs">
             <NumInput value={c.outcome?.final_goals?.min} onChange={(v) => update(['outcome', 'final_goals'], 'min', v)} placeholder="total at least" label="Total goals at least" />
@@ -246,7 +250,7 @@ export default function ConditionEditor({ value, onChange }: { value: Conditions
             <input type="checkbox" checked={c.outcome?.at === 'ht'} onChange={(e) => setOutcome({ at: e.target.checked ? 'ht' : undefined })} />
             Judge on the half-time score (for 1st-half filters)
           </label>
-          <p className="text-xs text-text-muted">Examples: Draw filter → Draw. Over 2.5 → total at least 3. Asian -1 → more at most 1. BTTS → Both teams score.</p>
+          <p className="text-xs text-text-muted">Examples: Draw filter → Draw. Over 2.5 → total at least 3. Asian -1 → more at most 1. BTTS → Both teams score. Leader at HT holds on → Leader doesn't lose.</p>
           <label className="flex items-start gap-2 text-sm text-text-secondary pt-1">
             <input type="checkbox" className="mt-1" checked={c.value_check === true}
               onChange={(e) => { const next = structuredClone(c); if (e.target.checked) next.value_check = true; else delete next.value_check; onChange(next); }} />

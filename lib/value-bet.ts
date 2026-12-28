@@ -34,11 +34,19 @@ export function betFor(rule: JudgeRule | null, filterName: string, minute: numbe
     return overUnder('over', goals + need - 0.5, goals);
   }
   if (rule.at === 'ht') return null;
-  const parts = [rule.result, rule.btts, rule.final_goals, rule.goals_after].filter((x) => x !== undefined && x !== false);
+  const parts = [rule.result, rule.leader, rule.btts, rule.final_goals, rule.goals_after].filter((x) => x !== undefined && x !== false);
   if (parts.length !== 1) return null;
   if (rule.result) {
     const outcome = rule.result === 'H' ? 'home' : rule.result === 'D' ? 'draw' : 'away';
     return { label: rule.result === 'H' ? 'Home win' : rule.result === 'D' ? 'Draw' : 'Away win', market: '1x2', outcome, line: null };
+  }
+  if (rule.leader) {
+    if (score[0] === score[1]) return null;
+    const side = score[0] > score[1] ? 'home' : 'away';
+    const name = side === 'home' ? 'Home' : 'Away';
+    return rule.leader === 'win'
+      ? { label: `${name} win`, market: '1x2', outcome: side, line: null }
+      : { label: `${name} or draw`, market: '1x2', outcome: `${side}+draw`, line: null };
   }
   if (rule.btts) return score[0] > 0 && score[1] > 0 ? null : { label: 'Both teams to score', market: 'btts', outcome: 'yes', line: null };
   const r = (rule.final_goals ?? rule.goals_after)!;
@@ -50,6 +58,12 @@ export function betFor(rule: JudgeRule | null, filterName: string, minute: numbe
 
 /** Price of a bet in the live odds, or null when the feed doesn't carry it. */
 export function priceOf(bet: Bet, lines: LiveOddsLine[]): number | null {
+  if (bet.outcome.includes('+')) {
+    // Double chance from the 1x2 prices: 1 / (1/a + 1/b).
+    const ps = bet.outcome.split('+').map((o) => priceOf({ ...bet, outcome: o }, lines));
+    if (ps.some((p) => p == null)) return null;
+    return Math.round(100 / ps.reduce<number>((s, p) => s + 1 / (p as number), 0)) / 100;
+  }
   const hit = lines.find((l) => l.market === bet.market && l.outcome === bet.outcome && (bet.line == null || l.line === bet.line));
   return hit && hit.odds > 1 ? hit.odds : null;
 }
