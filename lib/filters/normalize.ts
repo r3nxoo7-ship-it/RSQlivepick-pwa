@@ -266,7 +266,9 @@ export function normalizeConditions(input: Conditions | null | undefined): Norma
         const one: Record<string, Range> = {};
         for (const side of ['home', 'away'] as const) {
           const r = toRange(sides?.[side]);
-          if (r) one[side] = { ...(r.min !== undefined ? { min: Math.max(0, Math.min(10, Math.round(r.min))) } : {}), ...(r.max !== undefined ? { max: Math.max(0, Math.min(10, Math.round(r.max))) } : {}) };
+          // counts are whole matches (0-10); the goal average keeps one decimal
+          const fix = (v: number) => Math.max(0, Math.min(10, k === 'avg_goals' ? Math.round(v * 10) / 10 : Math.round(v)));
+          if (r) one[side] = { ...(r.min !== undefined ? { min: fix(r.min) } : {}), ...(r.max !== undefined ? { max: fix(r.max) } : {}) };
         }
         if (Object.keys(one).length) form[k] = one;
       }

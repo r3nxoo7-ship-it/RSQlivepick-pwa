@@ -456,6 +456,11 @@ export async function GET(request: NextRequest) {
           if (fresh) m = { ...fresh, subs: m.subs };
         }
         if (needs.has('subs') && m.subs === undefined) m = { ...m, subs: await getSubstitutions(m.id) };
+        // team form (last 10 matches) for live filters: cached 6 h per team, so a team costs ~4 requests a day
+        if (needs.has('form') && !m.form && m.homeId && m.awayId) {
+          const [home, away] = await Promise.all([getTeamForm(m.homeId), getTeamForm(m.awayId)]);
+          m = { ...m, form: { home, away } };
+        }
         r = evaluateFilter(m, f);
       }
       if (r.ok) hits.push({ m, f, reasons: r.matched });

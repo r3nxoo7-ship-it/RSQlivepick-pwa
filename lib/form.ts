@@ -12,6 +12,7 @@ export interface TeamForm {
   scored: number; conceded: number; cleanSheets: number; failedToScore: number;
   goal1h: number; // matches with a goal (either side) before half-time
   gf: number; ga: number; // goals for / against in total
+  avgGoals: number; // goals per match (both sides), 1 decimal
   matches: FormMatch[]; // newest first
 }
 
@@ -27,11 +28,12 @@ export const FORM_FIELDS = {
   wins: { label: 'Won', field: 'w' },
   clean_sheets: { label: 'Clean sheet', field: 'cleanSheets' },
   failed_to_score: { label: 'Failed to score', field: 'failedToScore' },
+  avg_goals: { label: 'Average goals per match', field: 'avgGoals' },
 } as const;
 export type FormKey = keyof typeof FORM_FIELDS;
 
 export function computeForm(teamId: number, events: any[]): TeamForm {
-  const f: TeamForm = { n: 0, w: 0, d: 0, l: 0, btts: 0, o15: 0, o25: 0, o35: 0, scored: 0, conceded: 0, cleanSheets: 0, failedToScore: 0, goal1h: 0, gf: 0, ga: 0, matches: [] };
+  const f: TeamForm = { n: 0, w: 0, d: 0, l: 0, btts: 0, o15: 0, o25: 0, o35: 0, scored: 0, conceded: 0, cleanSheets: 0, failedToScore: 0, goal1h: 0, gf: 0, ga: 0, avgGoals: 0, matches: [] };
   for (const e of events) {
     if (typeof e.home_score !== 'number' || typeof e.away_score !== 'number') continue;
     const home = e.home_team_id === teamId;
@@ -57,6 +59,7 @@ export function computeForm(teamId: number, events: any[]): TeamForm {
     });
     if (f.n >= 10) break;
   }
+  f.avgGoals = f.n ? Math.round(((f.gf + f.ga) / f.n) * 10) / 10 : 0;
   return f;
 }
 
