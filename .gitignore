@@ -24,3 +24,6 @@ __pycache__/
 
 # local data backups (personal, never commit)
 backups/
+
+# private notes and DB scripts for this project (personal, never commit)
+.private/
