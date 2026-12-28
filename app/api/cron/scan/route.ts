@@ -303,11 +303,21 @@ function valueLine(v: ValueInfo | undefined, rec: FilterRecord) {
   return `💰 Bet${v.bet ? ` ${v.bet}` : ''} only at <b>${v.min!.toFixed(2)}+</b>${wins}`;
 }
 
+/** Live odds loaded in this run, per match (research picks store a compact copy). */
+let liveOddsSeen = new Map<number, { market: string; outcome: string; line: number | null; odds: number }[]>();
+function compactOdds(lines: { market: string; outcome: string; odds: number }[] | undefined) {
+  if (!lines?.length) return null;
+  const out: Record<string, number> = {};
+  for (const l of lines) if (/^(1x2|over_under_\d+|btts)$/.test(l.market)) out[`${l.market}:${l.outcome}`] = Math.round(l.odds * 1000) / 1000;
+  return Object.keys(out).length ? out : null;
+}
+
 /** Live prices for the alerts of this run: one odds request per match that fired (at most 15). */
 async function valuesFor(hits: { m: MatchRow; f: { name: string; conditions: any; success_rate?: number | null; trigger_count?: number | null }; pre?: boolean }[]) {
   const ids = [...new Set(hits.filter((h) => !h.pre).map((h) => h.m.id))].slice(0, 15);
   const odds = new Map<number, Awaited<ReturnType<typeof getLiveOdds>>>();
   await Promise.allSettled(ids.map(async (id) => { odds.set(id, await getLiveOdds(id)); }));
+  liveOddsSeen = odds;
   return hits.map((h): ValueInfo => {
     const min = minOddsFor(h.f.success_rate, h.f.trigger_count);
     const rate = h.f.success_rate == null ? null : Number(h.f.success_rate);
@@ -482,9 +492,10 @@ export async function GET(request: NextRequest) {
       (agreeing.get(k) ?? agreeing.set(k, new Set()).get(k)!).add(filter);
     };
     const consensusIds = new Set(consensusFilters.map((f) => f.id));
-    for (const h of hits) add(h.f.user_id, String(h.m.id), h.f.id);
+    const researchIds = new Set((filters ?? []).filter((f) => f.conditions?.research === true).map((f) => f.id));
+    for (const h of hits) if (h.f.conditions?.research !== true) add(h.f.user_id, String(h.m.id), h.f.id);
     for (const e of (existing ?? []) as any[]) {
-      if (!consensusIds.has(e.filter_id) && Date.parse(e.triggered_at) >= since) add(e.user_id, String(e.match_id), e.filter_id);
+      if (!consensusIds.has(e.filter_id) && !researchIds.has(e.filter_id) && Date.parse(e.triggered_at) >= since) add(e.user_id, String(e.match_id), e.filter_id);
     }
     for (const m of live) {
       for (const f of consensusFilters) {
@@ -498,7 +509,11 @@ export async function GET(request: NextRequest) {
 
   // Skip picks already recorded (one alert per user + filter + match).
   const seen = new Set((existing ?? []).map((e: any) => `${e.user_id}|${e.filter_id}|${e.match_id}`));
-  const fresh = hits.filter((h) => !seen.has(`${h.f.user_id}|${h.f.id}|${h.m.id}`)).slice(0, MAX_SENDS_PER_RUN);
+  // Research (data-collection) picks go last, so they never push a real alert past the per-run cap.
+  const isResearch = (h: { f: { conditions: any } }) => h.f.conditions?.research === true;
+  const fresh = hits.filter((h) => !seen.has(`${h.f.user_id}|${h.f.id}|${h.m.id}`))
+    .sort((a, b) => Number(isResearch(a)) - Number(isResearch(b)))
+    .slice(0, MAX_SENDS_PER_RUN);
   if (!fresh.length) return NextResponse.json({ ok: true, live: live.length, filters: filters.length, picks: 0, settled, cpuMs: cpuMs() });
   if (dry) {
     return NextResponse.json({
@@ -564,7 +579,11 @@ export async function GET(request: NextRequest) {
     score_away: h.m.score?.[1] ?? 0,
     match_status: 'LIVE',
     // the bet, its live price and the minimum at alert time: lets Analytics show real profit later
-    snapshot: { ...pickSnapshot(h.m), bet: values[k].bet ? { label: values[k].bet, price: values[k].price, min: values[k].min } : null },
+    snapshot: {
+      ...pickSnapshot(h.m),
+      bet: values[k].bet ? { label: values[k].bet, price: values[k].price, min: values[k].min } : null,
+      ...(isResearch(h) ? { live_odds: compactOdds(liveOddsSeen.get(h.m.id)) } : {}),
+    },
   }));
   const counts = new Map<string, { f: (typeof filters)[number]; n: number }>();
   fresh.forEach((h) => {

@@ -250,6 +250,12 @@ export function normalizeConditions(input: Conditions | null | undefined): Norma
       continue;
     }
 
+    // data-collection filter: saves picks with a full snapshot, never alerts, never counts as agreement
+    if (key === 'research') {
+      if (raw === true) out.research = true;
+      continue;
+    }
+
     if (key === 'consensus') {
       const min = Math.round(Number(raw?.min ?? raw));
       // Optional: count only these filters (ids). Empty = all of your filters.
@@ -379,6 +385,7 @@ export function describeConditions(input: Conditions | null | undefined): string
   }
   if (c.consensus?.min) parts.push(c.consensus.filters?.length ? `${c.consensus.min}+ of ${c.consensus.filters.length} chosen filters agree` : `${c.consensus.min}+ of your filters agree`);
   if (c.value_check) parts.push('Telegram only when the odds are worth it');
+  if (c.research) parts.push('Research: collects data, no alerts');
   if (c.leagues?.include?.length) parts.push(`Only ${c.leagues.include.length} chosen league${c.leagues.include.length === 1 ? '' : 's'}`);
   if (c.leagues?.exclude?.length) parts.push(`Excludes ${c.leagues.exclude.length} league${c.leagues.exclude.length === 1 ? '' : 's'}`);
   if (c.pre_match_odds) for (const [k, r] of Object.entries(c.pre_match_odds)) parts.push(`${ODDS_LABELS[k] ?? k} odds ${fmt(r as Range)}`);
