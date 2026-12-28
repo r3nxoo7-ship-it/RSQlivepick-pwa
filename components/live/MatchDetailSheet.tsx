@@ -121,7 +121,9 @@ export default function MatchDetailSheet({
 
   const formTab = m.homeId && m.awayId ? [{ id: 'form' as Tab, label: 'Form' }] : [];
   const upcoming = m.status === 'upcoming';
-  const pickCount = (picks?.length ?? 0) + (filterHits?.length ?? 0);
+  // Same rule as the list: a filter matching right now that already has a saved pick counts once.
+  const savedNames = new Set((picks ?? []).map((p) => p.filter_name));
+  const pickCount = (picks?.length ?? 0) + (filterHits ?? []).filter((h) => !savedNames.has(h.name)).length;
   const tabs: { id: Tab; label: string }[] = [
     ...(pickCount || initialTab === 'picks' ? [{ id: 'picks' as Tab, label: `Your picks${picks ? ` (${pickCount})` : ''}` }] : []),
     ...(upcoming ? formTab : []),
