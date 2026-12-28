@@ -250,7 +250,7 @@ export default function ConditionEditor({ value, onChange }: { value: Conditions
             <input type="checkbox" checked={c.outcome?.at === 'ht'} onChange={(e) => setOutcome({ at: e.target.checked ? 'ht' : undefined })} />
             Judge on the half-time score (for 1st-half filters)
           </label>
-          <p className="text-xs text-text-muted">Examples: Draw filter → Draw. Over 2.5 → total at least 3. Asian -1 → more at most 1. BTTS → Both teams score. Leader at HT holds on → Leader doesn't lose.</p>
+          <p className="text-xs text-text-muted">Examples: Draw filter → Draw. Over 2.5 → total at least 3. Asian -1 → more at most 1. BTTS → Both teams score. Leader at HT holds on → Leader doesn&apos;t lose.</p>
           <label className="flex items-start gap-2 text-sm text-text-secondary pt-1">
             <input type="checkbox" className="mt-1" checked={c.value_check === true}
               onChange={(e) => { const next = structuredClone(c); if (e.target.checked) next.value_check = true; else delete next.value_check; onChange(next); }} />
